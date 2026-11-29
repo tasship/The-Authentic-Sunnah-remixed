@@ -18,20 +18,17 @@ import {
   Sparkles,
   TrendingUp,
   Users,
-  Volume2,
   WifiOff,
   X,
 } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { LastReadPosition } from '../hooks/useAppStore';
 import { GlobalUmmahStats } from '../services/firebaseTelemetry';
-import { QURAN_RECITERS } from '../services/quranApi';
 import {
   DailyGoals,
   DailyHabitRecord,
   DailySalahLog,
   DailySalahTimings,
-  QuranReciterId,
   ReaderSettings,
   SalahPrayerId,
   SalahPrayerRecord,
@@ -533,31 +530,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       {/* 1.5 TOP-BAR UTILITY: Interactive, Auto-Hiding Native PWA Installation Button (default display: none) */}
       <TopBarInstallButton />
 
-      {/* 1.8 TEXT-ONLY RECITER SELECTION MENU ON MAIN PAGE */}
-      <div className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-2xl border border-[#D4AF37]/35 bg-white/70 dark:bg-[#141417]/80 backdrop-blur-md shadow-sm">
-        <label htmlFor="home-reciter-select" className="flex items-center gap-2 min-w-0 cursor-pointer">
-          <Volume2 className="w-4 h-4 text-[#B0891E] dark:text-[#D4AF37] shrink-0" />
-          <span className="font-semibold text-xs text-[#092A1B] dark:text-[#FAF6EB] whitespace-nowrap">
-            Reciter Voice:
-          </span>
-        </label>
-        <select
-          id="home-reciter-select"
-          aria-label="Select Quran Audio Reciter"
-          value={settings.quranReciter}
-          onChange={(e) =>
-            onUpdateSettings({ quranReciter: e.target.value as QuranReciterId })
-          }
-          className="min-h-[34px] px-3 py-1 rounded-xl border border-[#B0891E]/25 dark:border-[#D4AF37]/30 bg-[#FAF8F5] dark:bg-[#09090B] font-semibold text-[#092A1B] dark:text-[#FAF6EB] text-xs focus:outline-none focus:border-[#D4AF37] cursor-pointer max-w-[260px] truncate"
-        >
-          {QURAN_RECITERS.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.label} ({r.arabicName})
-            </option>
-          ))}
-        </select>
-      </div>
-
       {/* 2. HONEST SALAH STRIP: Directly below Header ("Remember, Allah is Watching") */}
       <HonestSalahStrip
         todayLog={salahState.todayLog}
@@ -568,7 +540,55 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         onOpenHistory={() => setShowSalahHistory(true)}
       />
 
-      {/* 3. THE 2x3 NAVIGATION GRID HUB: 6 Symmetric Gold-Contoured Square Selection Button Cards */}
+      {/* 3. THE MEANING CHALLENGE HUB: Positioned immediately below the Salah Strip */}
+      <section aria-label="The Meaning Challenge Hub">
+        <button
+          type="button"
+          onClick={() => setShowMeaningChallenge(true)}
+          className="group w-full rounded-3xl border border-[#B0891E]/35 dark:border-[#D4AF37]/40 bg-white dark:bg-[#141417] hover:border-[#D4AF37] hover:shadow-[0_0_24px_rgba(212,175,55,0.2)] active:scale-[0.99] transition-all p-5 sm:p-6 text-left space-y-4 shadow-sm cursor-pointer"
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <span className="w-11 h-11 rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#B0891E] dark:text-[#F3E5AB] group-hover:bg-[#D4AF37] group-hover:text-[#09090B] transition-colors shrink-0">
+                <BookOpen className="w-5 h-5" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="font-display text-base sm:text-lg font-bold text-[#092A1B] dark:text-[#FAF6EB] group-hover:text-[#B0891E] dark:group-hover:text-[#F3E5AB] transition-colors">
+                  The Meaning Challenge
+                </h3>
+                <p className="text-xs text-[#365645] dark:text-[#CEC5AD] mt-0.5">
+                  Focused single-card pure English Quran journey (Surahs 1–114)
+                </p>
+              </div>
+            </div>
+
+            <span className="shrink-0 w-9 h-9 rounded-xl border border-[#D4AF37]/30 flex items-center justify-center text-[#B0891E] dark:text-[#D4AF37] group-hover:translate-x-0.5 transition-transform">
+              <ArrowRight className="w-4 h-4" />
+            </span>
+          </div>
+
+          {/* Horizontal Progress Bar ("● [X]% of Quran Meaning Completed") */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs font-semibold tabular-nums">
+              <span className="inline-flex items-center gap-1.5 text-[#B0891E] dark:text-[#F3E5AB]">
+                <span className="text-[#D4AF37]">●</span>
+                <span>{meaningCompletedPct}% of Quran Meaning Completed</span>
+              </span>
+              <span className="text-[#365645] dark:text-[#CEC5AD]">
+                {meaningCompletedCount.toLocaleString()} / {TOTAL_QURAN_VERSES.toLocaleString()} verses
+              </span>
+            </div>
+            <div className="h-2.5 w-full rounded-full bg-[#E8E2D2] dark:bg-[#09090B] border border-[#B0891E]/15 dark:border-[#D4AF37]/20 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#B0891E] via-[#D4AF37] to-[#F3E5AB] transition-all duration-300"
+                style={{ width: `${Math.max(meaningCompletedCount > 0 ? 1.5 : 0, meaningCompletedPct)}%` }}
+              />
+            </div>
+          </div>
+        </button>
+      </section>
+
+      {/* 4. THE 2x3 NAVIGATION GRID HUB: 6 Symmetric Gold-Contoured Square Selection Button Cards */}
       <section aria-label="Quick Navigation Hub" className="space-y-3">
         <div className="grid grid-cols-2 gap-3 sm:gap-4">
           {/* Button 1: Adhkar */}
@@ -863,52 +883,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </p>
           </div>
         </div>
-
-        {/* 5.5 THE MEANING CHALLENGE CARD: Positioned right below 5 Live Stat cards & completely above line graphs */}
-        <button
-          type="button"
-          onClick={() => setShowMeaningChallenge(true)}
-          className="group w-full rounded-3xl border border-[#B0891E]/35 dark:border-[#D4AF37]/40 bg-white dark:bg-[#141417] hover:border-[#D4AF37] hover:shadow-[0_0_24px_rgba(212,175,55,0.2)] active:scale-[0.99] transition-all p-5 sm:p-6 text-left space-y-4 shadow-sm cursor-pointer"
-        >
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <span className="w-11 h-11 rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#B0891E] dark:text-[#F3E5AB] group-hover:bg-[#D4AF37] group-hover:text-[#09090B] transition-colors shrink-0">
-                <BookOpen className="w-5 h-5" />
-              </span>
-              <div className="min-w-0">
-                <h3 className="font-display text-base sm:text-lg font-bold text-[#092A1B] dark:text-[#FAF6EB] group-hover:text-[#B0891E] dark:group-hover:text-[#F3E5AB] transition-colors">
-                  The Meaning Challenge
-                </h3>
-                <p className="text-xs text-[#365645] dark:text-[#CEC5AD] mt-0.5">
-                  Read all 114 Surahs sequentially in clear English translation
-                </p>
-              </div>
-            </div>
-
-            <span className="shrink-0 w-9 h-9 rounded-xl border border-[#D4AF37]/30 flex items-center justify-center text-[#B0891E] dark:text-[#D4AF37] group-hover:translate-x-0.5 transition-transform">
-              <ArrowRight className="w-4 h-4" />
-            </span>
-          </div>
-
-          {/* Horizontal Progress Bar ("● [X]% of Quran Meaning Completed") */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs font-semibold tabular-nums">
-              <span className="inline-flex items-center gap-1.5 text-[#B0891E] dark:text-[#F3E5AB]">
-                <span className="text-[#D4AF37]">●</span>
-                <span>{meaningCompletedPct}% of Quran Meaning Completed</span>
-              </span>
-              <span className="text-[#365645] dark:text-[#CEC5AD]">
-                {meaningCompletedCount.toLocaleString()} / {TOTAL_QURAN_VERSES.toLocaleString()} verses
-              </span>
-            </div>
-            <div className="h-2.5 w-full rounded-full bg-[#E8E2D2] dark:bg-[#09090B] border border-[#B0891E]/15 dark:border-[#D4AF37]/20 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-[#B0891E] via-[#D4AF37] to-[#F3E5AB] transition-all duration-300"
-                style={{ width: `${Math.max(meaningCompletedCount > 0 ? 1.5 : 0, meaningCompletedPct)}%` }}
-              />
-            </div>
-          </div>
-        </button>
 
         {/* Progress Analytics Line Graph */}
         <div className="rounded-3xl border border-[#B0891E]/25 dark:border-[#D4AF37]/30 bg-white dark:bg-[#141417] p-5 sm:p-6 space-y-4 shadow-sm">

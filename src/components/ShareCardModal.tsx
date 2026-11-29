@@ -12,10 +12,11 @@ interface ShareCardModalProps {
   onClose: () => void;
 }
 
-const TEMPLATE_OPTIONS: { id: CardTemplateId; label: string; previewBg: string }[] = [
-  { id: 'matte_obsidian', label: 'Matte Obsidian', previewBg: '#09090B' },
-  { id: 'velvet_slate', label: 'Velvet Slate', previewBg: '#0B132B' },
-  { id: 'brushed_parchment', label: 'Brushed Parchment', previewBg: '#F5EFE6' },
+const TEMPLATE_ORDER: CardTemplateId[] = [
+  'matte_obsidian',
+  'velvet_slate',
+  'emerald_shadow',
+  'brushed_parchment',
 ];
 
 export const ShareCardModal: React.FC<ShareCardModalProps> = ({ payload, onClose }) => {
@@ -74,7 +75,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ payload, onClose
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    setStatusMessage('Card saved as PNG image.');
+    setStatusMessage('High-resolution PNG saved.');
   };
 
   const handleNativeShare = async () => {
@@ -108,6 +109,8 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ payload, onClose
     handleDownload();
   };
 
+  const activeTemplate = CARD_TEMPLATES[selectedTemplate];
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4"
@@ -118,7 +121,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ payload, onClose
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-md max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-[#D4AF37]/45 bg-[#141417] text-[#FAF6EB] shadow-2xl overflow-hidden"
+        className="w-full sm:max-w-lg max-h-[94vh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-[#D4AF37]/45 bg-[#141417] text-[#FAF6EB] shadow-2xl overflow-hidden"
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#D4AF37]/20">
           <div className="flex items-center gap-2.5">
@@ -128,7 +131,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ payload, onClose
                 Studio-Grade Share Card
               </h3>
               <p className="text-[11px] text-[#CEC5AD]">
-                Select aesthetic template &amp; download high-res PNG
+                Select canvas aesthetic &amp; export 1080×1350 PNG
               </p>
             </div>
           </div>
@@ -136,47 +139,63 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ payload, onClose
             type="button"
             onClick={onClose}
             aria-label="Close Share Card Modal"
-            className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#CEC5AD] hover:text-[#FAF6EB] hover:bg-white/10 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[#CEC5AD] hover:text-[#FAF6EB] hover:bg-white/10 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
-          {/* Aesthetic Template Switcher */}
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#CEC5AD]">
-              <Palette className="w-3.5 h-3.5 text-[#D4AF37]" />
-              <span>Aesthetic Card Template</span>
+          {/* 4 High-Contrast Aesthetic Typography Canvas Options */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#CEC5AD]">
+                <Palette className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <span>Canvas Aesthetic</span>
+              </span>
+              <span className="text-[11px] text-[#D4AF37]/90 font-medium truncate">
+                {activeTemplate.subtitle}
+              </span>
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              {TEMPLATE_OPTIONS.map((tmpl) => (
-                <button
-                  key={tmpl.id}
-                  type="button"
-                  onClick={() => setSelectedTemplate(tmpl.id)}
-                  className={`min-h-[42px] px-2 py-1.5 rounded-xl border text-xs font-semibold transition-all flex flex-col items-center justify-center gap-1 cursor-pointer ${
-                    selectedTemplate === tmpl.id
-                      ? 'border-[#D4AF37] bg-[#D4AF37]/20 text-[#F3E5AB] shadow-sm'
-                      : 'border-[#D4AF37]/20 bg-[#1B1B20] text-[#CEC5AD] hover:border-[#D4AF37]/50'
-                  }`}
-                >
-                  <span
-                    className="w-4 h-2 rounded-full border border-white/20"
-                    style={{ backgroundColor: tmpl.previewBg }}
-                  />
-                  <span className="truncate w-full text-center">{tmpl.label}</span>
-                </button>
-              ))}
+
+            <div className="grid grid-cols-2 gap-2">
+              {TEMPLATE_ORDER.map((id) => {
+                const tmpl = CARD_TEMPLATES[id];
+                const isActive = selectedTemplate === id;
+                return (
+                  <button
+                    key={tmpl.id}
+                    type="button"
+                    onClick={() => setSelectedTemplate(tmpl.id)}
+                    aria-pressed={isActive}
+                    className={`min-h-[48px] px-3 py-2 rounded-xl border text-left transition-all flex items-center gap-2.5 cursor-pointer ${
+                      isActive
+                        ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#F3E5AB] shadow-sm'
+                        : 'border-[#D4AF37]/20 bg-[#1B1B20] text-[#CEC5AD] hover:border-[#D4AF37]/50'
+                    }`}
+                  >
+                    <span
+                      className="w-6 h-6 rounded-lg shrink-0 border"
+                      style={{
+                        backgroundColor: tmpl.bgColor,
+                        borderColor: tmpl.ornamentColor,
+                      }}
+                    />
+                    <span className="text-xs font-semibold leading-tight truncate">
+                      {tmpl.label}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           {/* High-Resolution Live Canvas Card Preview */}
-          <div className="rounded-2xl border border-[#D4AF37]/30 bg-[#09090B] p-2 flex items-center justify-center min-h-[290px]">
+          <div className="rounded-2xl border border-[#D4AF37]/30 bg-[#09090B] p-2.5 flex items-center justify-center min-h-[280px]">
             {loading ? (
-              <div className="flex flex-col items-center gap-2 text-xs text-[#CEC5AD] py-12">
+              <div className="flex flex-col items-center gap-2 text-xs text-[#CEC5AD] py-14">
                 <Loader2 className="w-6 h-6 text-[#D4AF37] animate-spin" />
-                <span>Crafting high-resolution card...</span>
+                <span>Rendering high-resolution graphic...</span>
               </div>
             ) : error ? (
               <p className="text-xs text-amber-200 text-center px-4 py-8">{error}</p>
@@ -184,7 +203,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ payload, onClose
               <img
                 src={dataUrl}
                 alt={`${payload.title} shareable card`}
-                className="w-full max-h-[50vh] object-contain rounded-xl shadow-lg"
+                className="w-full max-h-[46vh] object-contain rounded-xl shadow-lg"
               />
             ) : null}
           </div>
@@ -201,9 +220,9 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ payload, onClose
               type="button"
               onClick={handleDownload}
               disabled={!dataUrl || loading}
-              className="min-h-[46px] px-4 rounded-xl border border-[#D4AF37]/45 bg-[#1B1B20] text-[#F3E5AB] text-xs sm:text-sm font-semibold hover:border-[#D4AF37] disabled:opacity-45 inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              className="min-h-[46px] px-4 rounded-xl border border-[#D4AF37]/45 bg-[#1B1B20] text-[#F3E5AB] text-xs sm:text-sm font-semibold hover:border-[#D4AF37] disabled:opacity-45 inline-flex items-center justify-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
             >
-              <Download className="w-4 h-4" />
+              <Download className="w-4 h-4 shrink-0" />
               <span>Download PNG</span>
             </button>
 
@@ -211,9 +230,9 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ payload, onClose
               type="button"
               onClick={handleNativeShare}
               disabled={!blob || loading}
-              className="min-h-[46px] px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C665] text-[#09090B] text-xs sm:text-sm font-bold hover:brightness-105 disabled:opacity-45 inline-flex items-center justify-center gap-2 cursor-pointer shadow-md transition-all"
+              className="min-h-[46px] px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C665] text-[#09090B] text-xs sm:text-sm font-bold hover:brightness-105 disabled:opacity-45 inline-flex items-center justify-center gap-2 cursor-pointer shadow-md transition-all whitespace-nowrap"
             >
-              <Share2 className="w-4 h-4" />
+              <Share2 className="w-4 h-4 shrink-0" />
               <span>Share Card</span>
             </button>
           </div>

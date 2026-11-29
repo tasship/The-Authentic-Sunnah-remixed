@@ -162,6 +162,11 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
   const [targetAyahOnLoad, setTargetAyahOnLoad] = useState<number>(initialAyahNumber || 1);
   const [activeAyahIndex, setActiveAyahIndex] = useState<number>(0);
 
+  const [jumpSurahNumber, setJumpSurahNumber] = useState<number>(
+    initialSurahNumber || lastRead.surahNumber || 1
+  );
+  const [jumpVerseInput, setJumpVerseInput] = useState<string>('');
+
   const [surahDetail, setSurahDetail] = useState<SurahDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -274,6 +279,16 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
           totalAyahsInSurah: detail.surah.numberOfAyahs,
           juz: targetAyah?.juz || 1,
         });
+        if (startAyah > 1 && readerModeRef.current === 'scroll' && targetAyah) {
+          window.setTimeout(() => {
+            const el = document.querySelector(
+              `[data-ayah-key="${detail.surah.number}:${targetAyah.numberInSurah}"]`
+            );
+            el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }, 120);
+        } else {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
       } catch (e) {
         setDetailError(e instanceof Error ? e.message : 'Unable to load Surah text.');
       } finally {
@@ -292,8 +307,8 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
 
   useEffect(() => {
     if (selectedSurahNumber !== null) {
+      setJumpSurahNumber(selectedSurahNumber);
       loadSurah(selectedSurahNumber, targetAyahOnLoad);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
       stopAudio();
       setSurahDetail(null);
@@ -792,6 +807,146 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
     </div>
   );
 
+  const jumpSurahMeta = useMemo(() => {
+    if (surahDetail && surahDetail.surah.number === jumpSurahNumber) {
+      return surahDetail.surah;
+    }
+    return surahs.find((s) => s.number === jumpSurahNumber) || null;
+  }, [surahDetail, surahs, jumpSurahNumber]);
+
+  const jumpMaxVerses = jumpSurahMeta?.numberOfAyahs || 286;
+
+  const handleJumpSurahChange = (nextSurahNum: number) => {
+    setJumpSurahNumber(nextSurahNum);
+    const nextMeta = surahs.find((s) => s.number === nextSurahNum);
+    const nextMax = nextMeta?.numberOfAyahs || 286;
+    let clampedTarget = 1;
+    if (jumpVerseInput.trim()) {
+      const parsed = parseInt(jumpVerseInput, 10);
+      if (!Number.isNaN(parsed) && parsed >= 1) {
+        clampedTarget = Math.min(nextMax, parsed);
+        if (parsed > nextMax) {
+          setJumpVerseInput(String(nextMax));
+        }
+      }
+    }
+    if (selectedSurahNumber !== null) {
+      setTargetAyahOnLoad(clampedTarget);
+      setSelectedSurahNumber(nextSurahNum);
+    }
+  };
+
+  const handleJumpVerseInputChange = (rawValue: string) => {
+    const digitsOnly = rawValue.replace(/\D+/g, '');
+    if (digitsOnly === '') {
+      setJumpVerseInput('');
+      return;
+    }
+    const parsed = parseInt(digitsOnly, 10);
+    if (Number.isNaN(parsed) || parsed <= 0) {
+      setJumpVerseInput('');
+      return;
+    }
+    const clamped = Math.min(jumpMaxVerses, parsed);
+    setJumpVerseInput(String(clamped));
+  };
+
+  const handleExecuteJump = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseInt(jumpVerseInput, 10);
+    const targetVerse =
+      !Number.isNaN(parsed) && parsed >= 1 ? Math.min(jumpMaxVerses, parsed) : 1;
+
+    if (
+      selectedSurahNumber === jumpSurahNumber &&
+      surahDetail &&
+      surahDetail.surah.number === jumpSurahNumber
+    ) {
+      stopAudio();
+      const safeIdx = Math.max(0, Math.min(surahDetail.ayahs.length - 1, targetVerse - 1));
+      setActiveAyahIndex(safeIdx);
+      const targetAyah = surahDetail.ayahs[safeIdx];
+      if (targetAyah) {
+        onUpdateLastRead({
+          surahNumber: surahDetail.surah.number,
+          surahName: surahDetail.surah.englishName,
+          ayahNumber: targetAyah.numberInSurah,
+          totalAyahsInSurah: surahDetail.surah.numberOfAyahs,
+          juz: targetAyah.juz,
+        });
+        if (settings.quranReaderMode === 'scroll') {
+          window.requestAnimationFrame(() => {
+            const el = document.querySelector(
+              `[data-ayah-key="${surahDetail.surah.number}:${targetAyah.numberInSurah}"]`
+            );
+            el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          });
+        }
+      }
+      return;
+    }
+
+    setTargetAyahOnLoad(targetVerse);
+    setSelectedSurahNumber(jumpSurahNumber);
+  };
+
+  const surahVerseNavigatorBar = (
+    <form
+      onSubmit={handleExecuteJump}
+      aria-label="Surah and Verse Navigation"
+      className="shrink-0 rounded-2xl border border-[#B0891E]/30 dark:border-[#D4AF37]/35 bg-white dark:bg-[#141417] p-2.5 sm:p-3 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+    >
+      <div className="flex-1 min-w-0">
+        <label htmlFor="quran-surah-jump-select" className="sr-only">
+          Select Surah
+        </label>
+        <select
+          id="quran-surah-jump-select"
+          aria-label="Select Surah"
+          value={jumpSurahNumber}
+          onChange={(e) => handleJumpSurahChange(Number(e.target.value))}
+          className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#B0891E]/25 dark:border-[#D4AF37]/30 bg-[#FAF8F5] dark:bg-[#09090B] text-xs sm:text-sm font-semibold text-[#092A1B] dark:text-[#FAF6EB] focus:outline-none focus:border-[#D4AF37] cursor-pointer"
+        >
+          {surahs.length > 0 ? (
+            surahs.map((s) => (
+              <option key={s.number} value={s.number}>
+                {s.number}. {s.englishName} ({s.numberOfAyahs} Ayahs)
+              </option>
+            ))
+          ) : (
+            <option value={jumpSurahNumber}>Surah {jumpSurahNumber}</option>
+          )}
+        </select>
+      </div>
+
+      <div className="flex items-center gap-2 shrink-0">
+        <div className="flex-1 sm:flex-initial">
+          <label htmlFor="quran-verse-jump-input" className="sr-only">
+            Jump to Verse Number
+          </label>
+          <input
+            id="quran-verse-jump-input"
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            value={jumpVerseInput}
+            onChange={(e) => handleJumpVerseInputChange(e.target.value)}
+            placeholder={`Jump to Verse # (1–${jumpMaxVerses})`}
+            aria-label="Jump to Verse Number"
+            className="w-full sm:w-44 min-h-[42px] px-3 py-2 rounded-xl border border-[#B0891E]/25 dark:border-[#D4AF37]/30 bg-[#FAF8F5] dark:bg-[#09090B] text-xs sm:text-sm font-semibold text-[#092A1B] dark:text-[#FAF6EB] placeholder:text-[#365645]/60 dark:placeholder:text-[#CEC5AD]/55 focus:outline-none focus:border-[#D4AF37] tabular-nums"
+          />
+        </div>
+
+        <button
+          type="submit"
+          className="min-h-[42px] px-4 py-2 rounded-xl bg-[#D4AF37] text-[#09090B] text-xs sm:text-sm font-bold hover:brightness-105 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+        >
+          Go
+        </button>
+      </div>
+    </form>
+  );
+
   // =========================================================================
   // LISTEN QURAN MODE (QURANIFY-STYLE AUDIO PLAYER)
   // =========================================================================
@@ -910,6 +1065,7 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
         ) : (
           <>
             {modeSwitcherBar}
+            {surahVerseNavigatorBar}
             {/* Top Live Session Bar (Scroll Mode) */}
             <div className="rounded-2xl border border-[#D4AF37]/30 bg-white dark:bg-[#062115] p-3.5 sm:p-4 shadow-sm space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -1083,6 +1239,9 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
             </div>
           </>
         )}
+
+        {/* Compact Dual-Input Surah & Verse Jump Control in Card Mode */}
+        {isCardMode && surahVerseNavigatorBar}
 
         {/* In-Module Quran Reading Settings Menu (English Translation, Script, Reciter) */}
         {showQuickReaderMenu && (
@@ -2008,7 +2167,8 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
   return (
     <div className="space-y-6 pb-8">
       {modeSwitcherBar}
-      {/* The Large Main Qur'an Gateway Card Anchored at the Absolute Top */}
+      {surahVerseNavigatorBar}
+      {/* The Large Main Qur'an Gateway Card Anchored at the Top */}
       <section className="theme-hero relative overflow-hidden rounded-3xl border border-[#D4AF37]/40 text-[#FAF6EB] p-5 sm:p-6 shadow-xl space-y-5">
         <div
           aria-hidden="true"
