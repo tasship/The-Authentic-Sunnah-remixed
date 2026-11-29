@@ -53,7 +53,34 @@ service cloud.firestore {
         && data.timezone.size() <= 64
         && data.preferredTheme is string
         && data.preferredTheme.size() <= 32
-        && data.preferredTheme in ['obsidian_black', 'cosmic_nebula', 'midnight_charcoal', 'emerald_shadow', 'warm_alabaster']
+        && data.preferredTheme in [
+          'royal_ivory',
+          'sage_serenity',
+          'pearl_majesty',
+          'celestial_blue',
+          'desert_sand',
+          'lavender_grace',
+          'rose_quartz',
+          'andalusian_pearl',
+          'mint_oasis',
+          'scholars_manuscript',
+          'obsidian_black',
+          'imperial_burgundy',
+          'emerald_dynasty',
+          'graphite_titanium',
+          'cosmic_amethyst',
+          'obsidian_leather',
+          'abyssal_teal',
+          'black_copper',
+          'storm_sovereign',
+          'arabian_dusk',
+          'full_shining_gold',
+          'full_shining_silver',
+          'warm_alabaster',
+          'cosmic_nebula',
+          'midnight_charcoal',
+          'emerald_shadow'
+        ]
         && data.preferredReciter is string
         && data.preferredReciter.size() >= 2
         && data.preferredReciter.size() <= 48

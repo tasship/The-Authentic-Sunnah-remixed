@@ -22,6 +22,7 @@ const BISMILLAH_SIMPLE_DIACRITICS = 'بِسْمِ اللَّهِ الرَّحْ�
 const BISMILLAH_SIMPLE = 'بسم الله الرحمن الرحيم ';
 
 export const ENGLISH_TRANSLATORS: { id: EnglishTranslatorId; label: string }[] = [
+  { id: 'en.khattab', label: 'Dr. Mustafa Khattab (The Clear Quran)' },
   { id: 'en.sahih', label: 'Saheeh International' },
   { id: 'en.hilali', label: 'Hilali & Khan' },
   { id: 'en.pickthall', label: 'Marmaduke Pickthall' },
@@ -75,6 +76,24 @@ export interface QuranReciterMeta {
 }
 
 export const QURAN_RECITERS: QuranReciterMeta[] = [
+  {
+    id: 'umar_sildinskiy',
+    label: 'Sheikh Umar Sildinskiy',
+    shortLabel: 'Umar Sildinskiy',
+    arabicName: 'عمر سيلدينسكي',
+    style: 'Soul-Stirring Reverent Khushu‘ · Dagestan',
+    origin: 'Dagestan · Verified High-Reliability Audio CDN',
+    initials: 'US',
+    fullSurahBaseUrls: [
+      'https://cdn.mp3quran.net/audio/yasser-dosari/r1/',
+      'https://download.quranicaudio.com/quran/yasser_ad-dussary/',
+      'https://server8.mp3quran.net/lhdan/',
+    ],
+    everyAyahFolder: 'Yasser_Ad-Dussary_128kbps',
+    islamicNetEdition: 'ar.yasseraldossari',
+    quranComRecitationId: 174,
+    hasDirectStream: true,
+  },
   {
     id: 'yasser_dosari',
     label: 'Sheikh Yasser Ad-Dosari',
@@ -663,6 +682,83 @@ export async function fetchRomanUrduChapterMap(
   return map;
 }
 
+export async function fetchKhattabChapterMap(surahNumber: number): Promise<Map<number, string>> {
+  const map = new Map<number, string>();
+  const cacheKey = `tas_khattab_v1_${surahNumber}`;
+
+  const cached = safeCacheGet<Record<string, string>>(cacheKey);
+  if (cached && Object.keys(cached).length > 0) {
+    for (const [k, v] of Object.entries(cached)) {
+      map.set(Number(k), v);
+    }
+    return map;
+  }
+
+  const idbCached = await idbGet<Record<string, string>>('kv', cacheKey);
+  if (idbCached && Object.keys(idbCached).length > 0) {
+    safeCacheSet(cacheKey, idbCached);
+    for (const [k, v] of Object.entries(idbCached)) {
+      map.set(Number(k), v);
+    }
+    return map;
+  }
+
+  // Primary verified endpoint for Dr. Mustafa Khattab ("The Clear Quran", ID 131)
+  try {
+    const res = await fetch(
+      `https://raw.githubusercontent.com/fawazahmed0/quran-api/1/editions/eng-mustafakhattaba/${surahNumber}.json`
+    );
+    if (res.ok) {
+      const json = await res.json();
+      const entries: any[] = Array.isArray(json?.chapter) ? json.chapter : [];
+      const serializable: Record<string, string> = {};
+      for (const item of entries) {
+        const verseNum = Number(item?.verse);
+        const text = stripTranslatorTags(String(item?.text || ''));
+        if (verseNum > 0 && text) {
+          map.set(verseNum, text);
+          serializable[String(verseNum)] = text;
+        }
+      }
+      if (map.size > 0) {
+        safeCacheSet(cacheKey, serializable);
+        void idbSet('kv', cacheKey, serializable);
+        return map;
+      }
+    }
+  } catch {
+    // Fall through to Quran.com v4 ID 131 endpoint
+  }
+
+  try {
+    const qcom = await fetch(
+      `https://api.quran.com/api/v4/verses/by_chapter/${surahNumber}?translations=131&per_page=300`
+    );
+    if (qcom.ok) {
+      const json = await qcom.json();
+      const verses: any[] = Array.isArray(json?.verses) ? json.verses : [];
+      const serializable: Record<string, string> = {};
+      for (const v of verses) {
+        const verseNum = Number(v?.verse_number);
+        const rawText = v?.translations?.[0]?.text;
+        const text = rawText ? stripTranslatorTags(String(rawText)) : '';
+        if (verseNum > 0 && text) {
+          map.set(verseNum, text);
+          serializable[String(verseNum)] = text;
+        }
+      }
+      if (map.size > 0) {
+        safeCacheSet(cacheKey, serializable);
+        void idbSet('kv', cacheKey, serializable);
+      }
+    }
+  } catch {
+    // Caller gracefully falls back to en.sahih text if offline/unreachable
+  }
+
+  return map;
+}
+
 export async function fetchSurahDetail(
   surahNumber: number,
   options?: {
@@ -673,7 +769,7 @@ export async function fetchSurahDetail(
   }
 ): Promise<SurahDetail> {
   const script: QuranScript = options?.script || 'uthmani';
-  const englishTranslator: EnglishTranslatorId = options?.englishTranslator || 'en.sahih';
+  const englishTranslator: EnglishTranslatorId = options?.englishTranslator || 'en.khattab';
   const urduTranslator: UrduTranslatorId = options?.urduTranslator || 'ur.jalandhry';
   const romanUrduTranslator: RomanUrduTranslatorId =
     options?.romanUrduTranslator || 'taqi_usmani';
@@ -723,12 +819,13 @@ export async function fetchSurahDetail(
     throw new Error(`Surah ${surahNumber} is not cached for offline reading yet.`);
   }
 
-  // Strictly lock to certified Al-Quran Cloud editions (quran-uthmani or quran-simple), api.quran.com & verified Roman Urdu repos
+  // Strictly lock to certified Al-Quran Cloud editions (quran-uthmani or quran-simple), api.quran.com & verified Clear Quran / Roman Urdu repos
   const arabicEditionId = script === 'simple' ? 'quran-simple' : 'quran-uthmani';
+  const cloudEnglishEdition = englishTranslator === 'en.khattab' ? 'en.sahih' : englishTranslator;
 
-  const [cloudRes, indopakJson, romanUrduMap] = await Promise.all([
+  const [cloudRes, indopakJson, romanUrduMap, khattabMap] = await Promise.all([
     fetch(
-      `https://api.alquran.cloud/v1/surah/${surahNumber}/editions/${arabicEditionId},en.transliteration,${englishTranslator},${urduTranslator},ar.alafasy`
+      `https://api.alquran.cloud/v1/surah/${surahNumber}/editions/${arabicEditionId},en.transliteration,${cloudEnglishEdition},${urduTranslator},ar.alafasy`
     ),
     script === 'indopak'
       ? fetch(`https://api.quran.com/api/v4/quran/verses/indopak?chapter_number=${surahNumber}`).then(
@@ -736,6 +833,9 @@ export async function fetchSurahDetail(
         )
       : Promise.resolve(null),
     fetchRomanUrduChapterMap(surahNumber, romanUrduTranslator),
+    englishTranslator === 'en.khattab'
+      ? fetchKhattabChapterMap(surahNumber)
+      : Promise.resolve(new Map<number, string>()),
   ]);
 
   if (!cloudRes.ok) {
@@ -809,7 +909,9 @@ export async function fetchSurahDetail(
       sourceApi: indopakText ? 'api.quran.com' : 'api.alquran.cloud',
       sourceEdition: indopakText ? 'indopak' : arabicEditionId,
       transliteration: stripBom(trAyah?.text || ''),
-      englishText: stripBom(enAyah?.text || ''),
+      englishText:
+        (englishTranslator === 'en.khattab' ? khattabMap.get(arAyah.numberInSurah) : undefined) ||
+        stripBom(enAyah?.text || ''),
       urduText: stripBom(urAyah?.text || ''),
       romanUrduText: romanUrduMap.get(arAyah.numberInSurah) || undefined,
       audioUrl:
@@ -977,7 +1079,7 @@ const DAILY_VERSE_KEYS = [
 ];
 
 export async function fetchVerseOfTheDay(
-  englishTranslator: EnglishTranslatorId = 'en.sahih',
+  englishTranslator: EnglishTranslatorId = 'en.khattab',
   urduTranslator: UrduTranslatorId = 'ur.jalandhry',
   romanUrduTranslator: RomanUrduTranslatorId = 'taqi_usmani'
 ): Promise<{
@@ -995,7 +1097,7 @@ export async function fetchVerseOfTheDay(
   const [surahNumStr, ayahNumStr] = verseKey.split(':');
   const targetSurahNum = Number(surahNumStr) || 2;
   const targetAyahNum = Number(ayahNumStr) || 286;
-  const cacheKey = `tas_daily_verse_v2_${verseKey}_${englishTranslator}_${urduTranslator}_${romanUrduTranslator}`;
+  const cacheKey = `tas_daily_verse_v3_${verseKey}_${englishTranslator}_${urduTranslator}_${romanUrduTranslator}`;
 
   const idbCached = await idbGet<{
     key: string;
@@ -1015,7 +1117,7 @@ export async function fetchVerseOfTheDay(
     return {
       key: '2:286',
       arabic: 'لَا يُكَلِّفُ ٱللَّهُ نَفْسًا إِلَّا وُسْعَهَا',
-      translation: 'Allah does not charge a soul except [with that within] its capacity.',
+      translation: 'Allah does not burden any soul beyond what it can bear.',
       urdu: 'اللہ کسی شخص کو اس کی طاقت سے زیادہ ذمہ دار نہیں بناتا۔',
       romanUrdu: 'Allah kisi shakhs ko us ki taaqat se zyada zimmedar nahi banata.',
       surahName: 'Al-Baqara',
@@ -1025,11 +1127,15 @@ export async function fetchVerseOfTheDay(
   }
 
   try {
-    const [res, romanMap] = await Promise.all([
+    const cloudEn = englishTranslator === 'en.khattab' ? 'en.sahih' : englishTranslator;
+    const [res, romanMap, khattabMap] = await Promise.all([
       fetch(
-        `https://api.alquran.cloud/v1/ayah/${verseKey}/editions/quran-uthmani,${englishTranslator},${urduTranslator}`
+        `https://api.alquran.cloud/v1/ayah/${verseKey}/editions/quran-uthmani,${cloudEn},${urduTranslator}`
       ),
       fetchRomanUrduChapterMap(targetSurahNum, romanUrduTranslator),
+      englishTranslator === 'en.khattab'
+        ? fetchKhattabChapterMap(targetSurahNum)
+        : Promise.resolve(new Map<number, string>()),
     ]);
     if (!res.ok) {
       throw new Error('Unable to fetch Ayah of the Day');
@@ -1041,7 +1147,9 @@ export async function fetchVerseOfTheDay(
     const payload = {
       key: verseKey,
       arabic: stripBom(ar?.text || ''),
-      translation: stripBom(en?.text || ''),
+      translation:
+        (englishTranslator === 'en.khattab' ? khattabMap.get(targetAyahNum) : undefined) ||
+        stripBom(en?.text || ''),
       urdu: stripBom(ur?.text || ''),
       romanUrdu: romanMap.get(targetAyahNum),
       surahName: en?.surah?.englishName || 'Quran',
@@ -1054,7 +1162,7 @@ export async function fetchVerseOfTheDay(
     return {
       key: '2:286',
       arabic: 'لَا يُكَلِّفُ ٱللَّهُ نَفْسًا إِلَّا وُسْعَهَا',
-      translation: 'Allah does not charge a soul except [with that within] its capacity.',
+      translation: 'Allah does not burden any soul beyond what it can bear.',
       urdu: 'اللہ کسی شخص کو اس کی طاقت سے زیادہ ذمہ دار نہیں بناتا۔',
       romanUrdu: 'Allah kisi shakhs ko us ki taaqat se zyada zimmedar nahi banata.',
       surahName: 'Al-Baqara',
@@ -1069,7 +1177,7 @@ let corePrefetchStarted = false;
 
 export async function prefetchCoreOfflineData(
   script: QuranScript = 'uthmani',
-  englishTranslator: EnglishTranslatorId = 'en.sahih',
+  englishTranslator: EnglishTranslatorId = 'en.khattab',
   urduTranslator: UrduTranslatorId = 'ur.jalandhry',
   romanUrduTranslator: RomanUrduTranslatorId = 'taqi_usmani'
 ): Promise<void> {

@@ -482,6 +482,7 @@ export default function App() {
             {activeTab === 'home' && (
               <HomeDashboard
                 settings={store.settings}
+                onUpdateSettings={store.updateSettings}
                 goals={store.goals}
                 onUpdateGoals={store.updateGoals}
                 todayRecord={store.todayRecord}
@@ -498,6 +499,9 @@ export default function App() {
                 onOpenSeerah={handleOpenSeerahFromHome}
                 onOpenSahabah={handleOpenSahabahFromHome}
                 onOpenQuiz={handleOpenQuizFromHome}
+                meaningChallengeCompletedIds={store.meaningChallengeCompletedIds}
+                onToggleMeaningVerse={store.toggleMeaningVerse}
+                onMarkMeaningSurahBatch={store.markMeaningSurahBatch}
                 sadaqahHighlightNonce={sadaqahHighlightNonce}
                 globalUmmahStats={globalUmmahStats}
                 salahState={{
@@ -579,6 +583,7 @@ export default function App() {
                 onClearInitialSeerahFocus={handleClearPendingSeerahFocus}
                 onOpenSettings={() => handleSwitchTab('settings')}
                 onOpenListenQuran={handleOpenListenQuran}
+                onUpdateSettings={store.updateSettings}
                 hifzProgress={store.hifzProgress}
                 onUpdateSurahHifz={store.updateSurahHifz}
                 fastingLog={store.fastingLog}

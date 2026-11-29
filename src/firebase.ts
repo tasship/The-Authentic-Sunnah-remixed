@@ -10,13 +10,13 @@ export const auth = getAuth(app);
 
 // Dedicated Firebase Analytics client configuration (preserves provisioned Firestore DB above)
 const analyticsFirebaseConfig = {
-  apiKey: 'AIzaSyA2M-r99e6VZv9xfjsjWedN69lFHJ_chEk',
-  authDomain: 'the-authentic-sunnah-b5591.firebaseapp.com',
-  projectId: 'the-authentic-sunnah-b5591',
-  storageBucket: 'the-authentic-sunnah-b5591.firebasestorage.app',
-  messagingSenderId: '747746678927',
-  appId: '1:747746678927:web:b9761fef3ff63e480778fa',
-  measurementId: 'G-2LW5RQJ5L4',
+  apiKey: 'AIzaSyBpJH1QSNru-5zfVJO85JCHwSPaBECDB9I',
+  authDomain: 'the-authentic-sunnah-877dd.firebaseapp.com',
+  projectId: 'the-authentic-sunnah-877dd',
+  storageBucket: 'the-authentic-sunnah-877dd.firebasestorage.app',
+  messagingSenderId: '501066890046',
+  appId: '1:501066890046:web:d2a93b0c49760e49fe4a6f',
+  measurementId: 'G-8B6QR4QPZN',
 };
 
 const analyticsApp =

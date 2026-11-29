@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
   CalendarDays,
+  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -13,20 +14,24 @@ import {
   Mic,
   Moon,
   Settings,
+  Share2,
   Sparkles,
   TrendingUp,
   Users,
+  Volume2,
   WifiOff,
   X,
 } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { LastReadPosition } from '../hooks/useAppStore';
 import { GlobalUmmahStats } from '../services/firebaseTelemetry';
+import { QURAN_RECITERS } from '../services/quranApi';
 import {
   DailyGoals,
   DailyHabitRecord,
   DailySalahLog,
   DailySalahTimings,
+  QuranReciterId,
   ReaderSettings,
   SalahPrayerId,
   SalahPrayerRecord,
@@ -38,7 +43,9 @@ import {
 import { computeRamadanCountdown, trackLocationForRamadan } from '../utils/ramadanCountdown';
 import { AnimatedCounter } from './AnimatedCounter';
 import { HonestSalahStrip } from './HonestSalahStrip';
+import { MeaningChallengeModal, TOTAL_QURAN_VERSES } from './MeaningChallengeModal';
 import { SalahHistoryModal } from './SalahHistoryModal';
+import { TopBarInstallButton } from './TopBarInstallButton';
 
 export interface DailyHistoryPoint {
   date: string;
@@ -55,6 +62,7 @@ export interface DailyHistoryPoint {
 
 interface HomeDashboardProps {
   settings: ReaderSettings;
+  onUpdateSettings: (patch: Partial<ReaderSettings>) => void;
   goals: DailyGoals;
   onUpdateGoals: (patch: Partial<DailyGoals>) => void;
   todayRecord: DailyHabitRecord;
@@ -97,6 +105,9 @@ interface HomeDashboardProps {
   onOpenSeerah: () => void;
   onOpenSahabah: () => void;
   onOpenQuiz: () => void;
+  meaningChallengeCompletedIds: string[];
+  onToggleMeaningVerse: (verseKey: string) => void;
+  onMarkMeaningSurahBatch: (verseKeys: string[], completed: boolean) => void;
   sadaqahHighlightNonce?: number;
   globalUmmahStats?: GlobalUmmahStats;
   salahState: {
@@ -166,6 +177,7 @@ const METRIC_META: {
 
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   settings,
+  onUpdateSettings,
   goals,
   onUpdateGoals,
   todayRecord,
@@ -182,7 +194,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onOpenSeerah,
   onOpenSahabah,
   onOpenQuiz,
-  sadaqahHighlightNonce: _sadaqahHighlightNonce = 0,
+  meaningChallengeCompletedIds,
+  onToggleMeaningVerse,
+  onMarkMeaningSurahBatch,
+  sadaqahHighlightNonce = 0,
   globalUmmahStats,
   salahState,
 }) => {
@@ -196,6 +211,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [calendarMonthOffset, setCalendarMonthOffset] = useState(0);
   const [showStreakModal, setShowStreakModal] = useState(false);
   const [showGoalEditor, setShowGoalEditor] = useState(false);
+  const [showMeaningChallenge, setShowMeaningChallenge] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const [sadaqahPulse, setSadaqahPulse] = useState(false);
+  const sadaqahCardRef = useRef<HTMLButtonElement | null>(null);
 
   const [now, setNow] = useState<Date>(() => new Date());
 
@@ -207,6 +226,56 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     const id = window.setInterval(() => setNow(new Date()), 60000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Scroll/highlight Sadaqah card when launched from 6 AM notification deep-link
+  useEffect(() => {
+    if (sadaqahHighlightNonce <= 0) return;
+    setSadaqahPulse(true);
+    sadaqahCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const t = window.setTimeout(() => setSadaqahPulse(false), 3200);
+    return () => window.clearTimeout(t);
+  }, [sadaqahHighlightNonce]);
+
+  const meaningCompletedCount = meaningChallengeCompletedIds.length;
+  const meaningCompletedPct = useMemo(() => {
+    if (meaningCompletedCount <= 0) return 0;
+    const raw = (meaningCompletedCount / TOTAL_QURAN_VERSES) * 100;
+    return raw < 1 ? Number(raw.toFixed(1)) : Math.min(100, Math.round(raw));
+  }, [meaningCompletedCount]);
+
+  const handleShareSadaqah = async () => {
+    const rawOrigin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://the-authentic-sunnah.vercel.app';
+    const appUrl = `${rawOrigin}/?install=true`;
+    const shareMessage = `Join me in building a daily habit with the Quran and Sunnah! Download the 100% Free 'The Authentic Sunnah' app instantly right here: ${appUrl}`;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: 'The Authentic Sunnah — Sadaqah Jariyah',
+          text: shareMessage,
+          url: appUrl,
+        });
+        setShareFeedback('Shared — May Allah accept your Sadaqah Jariyah');
+        window.setTimeout(() => setShareFeedback(null), 3000);
+        return;
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+      }
+    }
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareMessage);
+        setShareFeedback('Share message & app link copied to clipboard');
+        window.setTimeout(() => setShareFeedback(null), 3000);
+      }
+    } catch {
+      // ignore clipboard restriction
+    }
+  };
 
   const ramadanCountdown = useMemo(() => computeRamadanCountdown(now), [now]);
 
@@ -461,6 +530,34 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         </div>
       )}
 
+      {/* 1.5 TOP-BAR UTILITY: Interactive, Auto-Hiding Native PWA Installation Button (default display: none) */}
+      <TopBarInstallButton />
+
+      {/* 1.8 TEXT-ONLY RECITER SELECTION MENU ON MAIN PAGE */}
+      <div className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-2xl border border-[#D4AF37]/35 bg-white/70 dark:bg-[#141417]/80 backdrop-blur-md shadow-sm">
+        <label htmlFor="home-reciter-select" className="flex items-center gap-2 min-w-0 cursor-pointer">
+          <Volume2 className="w-4 h-4 text-[#B0891E] dark:text-[#D4AF37] shrink-0" />
+          <span className="font-semibold text-xs text-[#092A1B] dark:text-[#FAF6EB] whitespace-nowrap">
+            Reciter Voice:
+          </span>
+        </label>
+        <select
+          id="home-reciter-select"
+          aria-label="Select Quran Audio Reciter"
+          value={settings.quranReciter}
+          onChange={(e) =>
+            onUpdateSettings({ quranReciter: e.target.value as QuranReciterId })
+          }
+          className="min-h-[34px] px-3 py-1 rounded-xl border border-[#B0891E]/25 dark:border-[#D4AF37]/30 bg-[#FAF8F5] dark:bg-[#09090B] font-semibold text-[#092A1B] dark:text-[#FAF6EB] text-xs focus:outline-none focus:border-[#D4AF37] cursor-pointer max-w-[260px] truncate"
+        >
+          {QURAN_RECITERS.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.label} ({r.arabicName})
+            </option>
+          ))}
+        </select>
+      </div>
+
       {/* 2. HONEST SALAH STRIP: Directly below Header ("Remember, Allah is Watching") */}
       <HonestSalahStrip
         todayLog={salahState.todayLog}
@@ -616,6 +713,39 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         </div>
       </div>
 
+      {/* 4.5 FRONT-PAGE "SHARE AS SADAQAH JARIYAH" CARD (Positioned beneath Ramadan badge & above 5 Live Stat cards) */}
+      <section aria-label="Share as Sadaqah Jariyah">
+        <button
+          ref={sadaqahCardRef}
+          type="button"
+          onClick={() => void handleShareSadaqah()}
+          className={`group w-full rounded-3xl border bg-gradient-to-r from-white via-[#FAF6EB] to-white dark:from-[#141417] dark:via-[#191610] dark:to-[#141417] p-5 sm:p-6 text-left transition-all cursor-pointer flex items-center justify-between gap-4 shadow-md hover:border-[#D4AF37] hover:shadow-[0_0_24px_rgba(212,175,55,0.22)] active:scale-[0.99] ${
+            sadaqahPulse
+              ? 'border-[#D4AF37] ring-2 ring-[#D4AF37]/60 shadow-[0_0_28px_rgba(212,175,55,0.35)]'
+              : 'border-[#B0891E]/40 dark:border-[#D4AF37]/45'
+          }`}
+        >
+          <div className="flex items-center gap-4 min-w-0">
+            <span className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#F3E5AB] via-[#D4AF37] to-[#B0891E] text-[#09090B] flex items-center justify-center shrink-0 shadow-[0_0_16px_rgba(212,175,55,0.35)]">
+              <Share2 className="w-5 h-5" />
+            </span>
+            <div className="min-w-0 space-y-1">
+              <h3 className="font-display text-base sm:text-lg font-bold text-[#092A1B] dark:text-[#FAF6EB] group-hover:text-[#B0891E] dark:group-hover:text-[#F3E5AB] transition-colors">
+                Share as Sadaqah Jariyah
+              </h3>
+              <p className="text-xs text-[#365645] dark:text-[#CEC5AD] line-clamp-2">
+                {shareFeedback ||
+                  'Invite family & friends to build a daily Quran and Sunnah habit — earn continuous reward for every letter they read.'}
+              </p>
+            </div>
+          </div>
+          <span className="shrink-0 min-h-[38px] px-3.5 rounded-xl bg-[#D4AF37] text-[#09090B] text-xs font-bold inline-flex items-center gap-1.5 shadow-sm group-hover:brightness-105">
+            {shareFeedback ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
+            <span>{shareFeedback ? 'Ready' : 'Share'}</span>
+          </span>
+        </button>
+      </section>
+
       {/* 5. FIVE LIVE STAT CARDS & PROGRESS ANALYTICS: Fully Intact at Base */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -733,6 +863,52 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </p>
           </div>
         </div>
+
+        {/* 5.5 THE MEANING CHALLENGE CARD: Positioned right below 5 Live Stat cards & completely above line graphs */}
+        <button
+          type="button"
+          onClick={() => setShowMeaningChallenge(true)}
+          className="group w-full rounded-3xl border border-[#B0891E]/35 dark:border-[#D4AF37]/40 bg-white dark:bg-[#141417] hover:border-[#D4AF37] hover:shadow-[0_0_24px_rgba(212,175,55,0.2)] active:scale-[0.99] transition-all p-5 sm:p-6 text-left space-y-4 shadow-sm cursor-pointer"
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <span className="w-11 h-11 rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#B0891E] dark:text-[#F3E5AB] group-hover:bg-[#D4AF37] group-hover:text-[#09090B] transition-colors shrink-0">
+                <BookOpen className="w-5 h-5" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="font-display text-base sm:text-lg font-bold text-[#092A1B] dark:text-[#FAF6EB] group-hover:text-[#B0891E] dark:group-hover:text-[#F3E5AB] transition-colors">
+                  The Meaning Challenge
+                </h3>
+                <p className="text-xs text-[#365645] dark:text-[#CEC5AD] mt-0.5">
+                  Read all 114 Surahs sequentially in clear English translation
+                </p>
+              </div>
+            </div>
+
+            <span className="shrink-0 w-9 h-9 rounded-xl border border-[#D4AF37]/30 flex items-center justify-center text-[#B0891E] dark:text-[#D4AF37] group-hover:translate-x-0.5 transition-transform">
+              <ArrowRight className="w-4 h-4" />
+            </span>
+          </div>
+
+          {/* Horizontal Progress Bar ("● [X]% of Quran Meaning Completed") */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs font-semibold tabular-nums">
+              <span className="inline-flex items-center gap-1.5 text-[#B0891E] dark:text-[#F3E5AB]">
+                <span className="text-[#D4AF37]">●</span>
+                <span>{meaningCompletedPct}% of Quran Meaning Completed</span>
+              </span>
+              <span className="text-[#365645] dark:text-[#CEC5AD]">
+                {meaningCompletedCount.toLocaleString()} / {TOTAL_QURAN_VERSES.toLocaleString()} verses
+              </span>
+            </div>
+            <div className="h-2.5 w-full rounded-full bg-[#E8E2D2] dark:bg-[#09090B] border border-[#B0891E]/15 dark:border-[#D4AF37]/20 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#B0891E] via-[#D4AF37] to-[#F3E5AB] transition-all duration-300"
+                style={{ width: `${Math.max(meaningCompletedCount > 0 ? 1.5 : 0, meaningCompletedPct)}%` }}
+              />
+            </div>
+          </div>
+        </button>
 
         {/* Progress Analytics Line Graph */}
         <div className="rounded-3xl border border-[#B0891E]/25 dark:border-[#D4AF37]/30 bg-white dark:bg-[#141417] p-5 sm:p-6 space-y-4 shadow-sm">
@@ -1209,6 +1385,17 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         onClose={() => setShowSalahHistory(false)}
         logsMap={salahState.logsMap}
         todayKey={salahState.todayKey}
+      />
+
+      {/* The Meaning Challenge Slide-Over View */}
+      <MeaningChallengeModal
+        isOpen={showMeaningChallenge}
+        onClose={() => setShowMeaningChallenge(false)}
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+        completedVerseKeys={meaningChallengeCompletedIds}
+        onToggleVerse={onToggleMeaningVerse}
+        onMarkSurahBatch={onMarkMeaningSurahBatch}
       />
     </div>
   );

@@ -15,7 +15,6 @@ import { QuranReciterId, ThemeMode } from '../types';
 
 const ANON_INSTALL_KEY = 'tas_anon_uid_v1';
 const ALLOWED_THEMES = new Set<string>([
-  'system_default',
   'royal_ivory',
   'sage_serenity',
   'pearl_majesty',
@@ -131,11 +130,13 @@ export function getOrCreateAnonymousInstallId(): string {
 
 function inferRegionAndTimezone(): { region: string; timezone: string } {
   try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const rawTz = (Intl.DateTimeFormat().resolvedOptions().timeZone || '').trim();
+    const tz = rawTz.length > 0 ? rawTz : 'UTC';
     const locale = typeof navigator !== 'undefined' ? navigator.language || 'en-US' : 'en-US';
-    const regionPart = locale.includes('-') ? locale.split('-')[1] : tz.split('/')[0] || 'Global';
+    const rawRegion = locale.includes('-') ? locale.split('-')[1] : tz.split('/')[0] || 'Global';
+    const cleanRegion = rawRegion.trim();
     return {
-      region: (regionPart || 'Global').slice(0, 64),
+      region: (cleanRegion.length > 0 ? cleanRegion : 'Global').slice(0, 64),
       timezone: tz.slice(0, 64),
     };
   } catch {

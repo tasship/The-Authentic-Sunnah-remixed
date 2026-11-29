@@ -10,6 +10,13 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'c
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
+  React.useEffect(() => {
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('install') === 'true' && isIOS && !isInstalled) {
+      setShowIOSGuide(true);
+    }
+  }, [isIOS, isInstalled]);
+
   if (isInstalled) {
     if (variant === 'card') {
       return (

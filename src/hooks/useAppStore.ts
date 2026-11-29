@@ -15,6 +15,7 @@ import {
   DailyHabitRecord,
   DarkThemeId,
   DuaBookmark,
+  EnglishTranslatorId,
   FastingCategory,
   FastingLogEntry,
   HadithBookmark,
@@ -48,6 +49,7 @@ const STORAGE_KEYS = {
   FIRST_USED_DATE: 'tas_first_used_date_v1',
   HIFZ_PROGRESS: 'tas_hifz_v1',
   FASTING_LOG: 'tas_fasting_v1',
+  MEANING_CHALLENGE: 'tas_meaning_challenge_v1',
 } as const;
 
 const DEFAULT_NOTIFICATIONS: NotificationSettings = {
@@ -94,7 +96,7 @@ const DEFAULT_SETTINGS: ReaderSettings = {
   showArabic: true,
   showTransliteration: true,
   translationDisplay: 'english',
-  englishTranslator: 'en.sahih',
+  englishTranslator: 'en.khattab',
   urduTranslator: 'ur.jalandhry',
   romanUrduTranslator: 'taqi_usmani',
   tafsirLanguage: 'en',
@@ -182,6 +184,15 @@ function readSettings(): ReaderSettings {
         ? parsed.romanUrduTranslator
         : DEFAULT_SETTINGS.romanUrduTranslator;
 
+    const englishTranslator: EnglishTranslatorId =
+      parsed.englishTranslator === 'en.khattab' ||
+      parsed.englishTranslator === 'en.sahih' ||
+      parsed.englishTranslator === 'en.hilali' ||
+      parsed.englishTranslator === 'en.pickthall' ||
+      parsed.englishTranslator === 'en.asad'
+        ? parsed.englishTranslator
+        : DEFAULT_SETTINGS.englishTranslator;
+
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
@@ -189,6 +200,7 @@ function readSettings(): ReaderSettings {
       lastDarkTheme,
       lastLightTheme,
       translationDisplay,
+      englishTranslator,
       romanUrduTranslator,
       showTransliteration:
         typeof parsed.showTransliteration === 'boolean'
@@ -363,6 +375,9 @@ export function useAppStore() {
   const [fastingLog, setFastingLog] = useState<FastingLogEntry[]>(() =>
     readArray(STORAGE_KEYS.FASTING_LOG)
   );
+  const [meaningChallengeCompletedIds, setMeaningChallengeCompletedIds] = useState<string[]>(() =>
+    readArray(STORAGE_KEYS.MEANING_CHALLENGE)
+  );
 
   useEffect(() => {
     const root = document.documentElement;
@@ -461,7 +476,19 @@ export function useAppStore() {
     localStorage.setItem(STORAGE_KEYS.FASTING_LOG, JSON.stringify(fastingLog));
   }, [fastingLog]);
 
-  // Recover settings, Hifz progress, or bookmarks from IndexedDB if localStorage was cleared
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.MEANING_CHALLENGE,
+        JSON.stringify(meaningChallengeCompletedIds)
+      );
+    } catch {
+      // Ignore storage quota gracefully
+    }
+    void idbSet('kv', STORAGE_KEYS.MEANING_CHALLENGE, meaningChallengeCompletedIds);
+  }, [meaningChallengeCompletedIds]);
+
+  // Recover settings, Hifz progress, Meaning Challenge, or bookmarks from IndexedDB if localStorage was cleared
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -483,6 +510,12 @@ export function useAppStore() {
         const idbDuas = await idbGet<DuaBookmark[]>('kv', STORAGE_KEYS.DUA_BOOKMARKS);
         if (mounted && idbDuas && idbDuas.length > 0) {
           setDuaBookmarks(idbDuas);
+        }
+      }
+      if (meaningChallengeCompletedIds.length === 0) {
+        const idbMeaning = await idbGet<string[]>('kv', STORAGE_KEYS.MEANING_CHALLENGE);
+        if (mounted && Array.isArray(idbMeaning) && idbMeaning.length > 0) {
+          setMeaningChallengeCompletedIds(idbMeaning);
         }
       }
     })();
@@ -902,6 +935,23 @@ export function useAppStore() {
     []
   );
 
+  const toggleMeaningVerse = useCallback((verseKey: string) => {
+    setMeaningChallengeCompletedIds((prev) =>
+      prev.includes(verseKey) ? prev.filter((k) => k !== verseKey) : [...prev, verseKey]
+    );
+  }, []);
+
+  const markMeaningSurahBatch = useCallback((verseKeys: string[], completed: boolean) => {
+    setMeaningChallengeCompletedIds((prev) => {
+      const set = new Set(prev);
+      for (const k of verseKeys) {
+        if (completed) set.add(k);
+        else set.delete(k);
+      }
+      return Array.from(set);
+    });
+  }, []);
+
   const stats = useMemo(() => {
     let totalHasanat = 0;
     let totalVerses = 0;
@@ -1113,5 +1163,8 @@ export function useAppStore() {
     updateSurahHifz,
     fastingLog,
     toggleFastingDate,
+    meaningChallengeCompletedIds,
+    toggleMeaningVerse,
+    markMeaningSurahBatch,
   };
 }

@@ -61,6 +61,7 @@ export type QuranSubMode = 'read' | 'listen' | 'hifz';
 export type PlaybackSpeed = 0.75 | 1 | 1.25;
 export type SleepTimerMode = 'off' | '15m' | '30m' | '60m' | 'end_of_surah';
 export type QuranReciterId =
+  | 'umar_sildinskiy'
   | 'yasser_dosari'
   | 'saud_shuraim'
   | 'abdul_rahman_sudais'
@@ -77,7 +78,7 @@ export type QuranReciterId =
   | 'muhammad_luhaidan'
   | 'yusuf_suqayir';
 export type TranslationDisplay = 'both' | 'english' | 'urdu' | 'roman_urdu';
-export type EnglishTranslatorId = 'en.sahih' | 'en.hilali' | 'en.pickthall' | 'en.asad';
+export type EnglishTranslatorId = 'en.khattab' | 'en.sahih' | 'en.hilali' | 'en.pickthall' | 'en.asad';
 export type UrduTranslatorId = 'ur.jalandhry' | 'ur.maududi' | 'ur.junagarhi';
 export type RomanUrduTranslatorId = 'taqi_usmani' | 'maududi';
 export type TafsirLanguage = 'en' | 'ur';

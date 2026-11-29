@@ -11,6 +11,8 @@ import {
   Flame,
   Mic,
   MicOff,
+  Pause,
+  Play,
   RefreshCw,
   RotateCcw,
   Search,
@@ -24,10 +26,12 @@ import {
   fetchSurahDetail,
   getAyahAudioUrls,
   getReciterMeta,
+  QURAN_RECITERS,
 } from '../services/quranApi';
 import { trackFeatureUsage } from '../services/firebaseTelemetry';
 import {
   HifzStatus,
+  QuranReciterId,
   ReaderSettings,
   SurahDetail,
   SurahHifzProgress,
@@ -38,6 +42,7 @@ import { ProgressRing } from './ProgressRing';
 
 interface HifzTrackerHubProps {
   settings: ReaderSettings;
+  onUpdateSettings?: (patch: Partial<ReaderSettings>) => void;
   hifzProgress: Record<number, SurahHifzProgress>;
   onUpdateSurahHifz: (
     surahNumber: number,
@@ -154,6 +159,7 @@ function formatLastReviewed(iso?: string): string {
 
 export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
   settings,
+  onUpdateSettings,
   hifzProgress,
   onUpdateSurahHifz,
   initialSurahNumber,
@@ -245,9 +251,14 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
   surahDetailRef.current = surahDetail;
   const voiceSurahNumRef = useRef(voiceSurahNum);
   voiceSurahNumRef.current = voiceSurahNum;
-  const reciterIdRef = useRef(settings.quranReciter);
-  reciterIdRef.current = settings.quranReciter;
-  const reciterMeta = useMemo(() => getReciterMeta(settings.quranReciter), [settings.quranReciter]);
+  const [selectedReciterId, setSelectedReciterId] = useState<QuranReciterId>(settings.quranReciter);
+  useEffect(() => {
+    setSelectedReciterId(settings.quranReciter);
+  }, [settings.quranReciter]);
+
+  const reciterIdRef = useRef<QuranReciterId>(selectedReciterId);
+  reciterIdRef.current = selectedReciterId;
+  const reciterMeta = useMemo(() => getReciterMeta(selectedReciterId), [selectedReciterId]);
 
   // Lifecycle
   useEffect(() => {
@@ -649,6 +660,84 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
     }
   };
 
+  // Unified Floating Capsule Play/Pause Toggle for Continuous Hifz Audio Stream
+  const toggleCapsuleAudio = useCallback(() => {
+    if (audioPlaying) {
+      stopAudioPronunciation();
+      if (userWantsMicRef.current && isPausedForCorrectionRef.current) {
+        isPausedForCorrectionRef.current = false;
+        if (cursorIndexRef.current < continuousWordsRef.current.length) {
+          startListeningInstance();
+        }
+      }
+      return;
+    }
+
+    const words = continuousWordsRef.current;
+    if (words.length === 0) return;
+    const safeIdx = Math.max(0, Math.min(words.length - 1, cursorIndexRef.current));
+    const targetWord = words[safeIdx];
+    const audioUrls = getAyahAudioUrls(
+      reciterIdRef.current,
+      voiceSurahNumRef.current,
+      targetWord.ayahNumberInSurah,
+      targetWord.globalAyahNumber
+    );
+    if (!isOnline || audioUrls.length === 0) return;
+
+    const wasMicActive = userWantsMicRef.current;
+    if (wasMicActive) {
+      isPausedForCorrectionRef.current = true;
+      clearSilenceTimer();
+      teardownRecognitionHardware();
+      setIsListening(false);
+    }
+
+    setActiveCorrectionWordIdx(safeIdx);
+    scrollWordIntoView(safeIdx);
+
+    const tryPlayback = (idx: number) => {
+      if (idx >= audioUrls.length) {
+        stopAudioPronunciation();
+        if (wasMicActive && isMountedRef.current) {
+          isPausedForCorrectionRef.current = false;
+          startListeningInstance();
+        }
+        return;
+      }
+
+      const audio = new Audio(audioUrls[idx]);
+      sheikhAudioRef.current = audio;
+      setAudioPlaying(true);
+
+      audio.onended = () => {
+        stopAudioPronunciation();
+        if (wasMicActive && isMountedRef.current && userWantsMicRef.current) {
+          isPausedForCorrectionRef.current = false;
+          startListeningInstance();
+        }
+      };
+
+      audio.onerror = () => {
+        tryPlayback(idx + 1);
+      };
+
+      audio.play().catch(() => {
+        tryPlayback(idx + 1);
+      });
+    };
+
+    tryPlayback(0);
+  }, [
+    audioPlaying,
+    clearSilenceTimer,
+    isOnline,
+    scrollWordIntoView,
+    startListeningInstance,
+    stopAudioPronunciation,
+    teardownRecognitionHardware,
+  ]);
+
   const handleResetContinuousSurah = () => {
     stopListening();
     setWordStates(Array.from({ length: continuousWords.length }, () => 'pending'));
@@ -757,8 +846,8 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
         <div className="space-y-6">
           {/* Controls Bar: Surah Picker & Reveal / Hide Toggle */}
           <div className="rounded-2xl border border-[#B0891E]/20 dark:border-[#D4AF37]/25 bg-white dark:bg-[#141417] p-4 sm:p-5 shadow-sm space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-              <div className="sm:col-span-6">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+              <div className="sm:col-span-5">
                 <label className="block text-xs font-semibold text-[#365645] dark:text-[#CEC5AD] mb-1.5">
                   Select Surah to Memorize
                 </label>
@@ -778,26 +867,50 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
                 </select>
               </div>
 
+              {/* Hifz Voice-Correction Reciter Panel */}
+              <div className="sm:col-span-4">
+                <label className="block text-xs font-semibold text-[#365645] dark:text-[#CEC5AD] mb-1.5">
+                  Voice Correction Reciter (5s Pause)
+                </label>
+                <select
+                  aria-label="Hifz Voice Correction Reciter"
+                  value={selectedReciterId}
+                  onChange={(e) => {
+                    const newRecId = e.target.value as QuranReciterId;
+                    setSelectedReciterId(newRecId);
+                    reciterIdRef.current = newRecId;
+                    onUpdateSettings?.({ quranReciter: newRecId });
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-[#D4AF37]/35 bg-[#FAF8F5] dark:bg-[#09090B] text-xs font-semibold text-[#092A1B] dark:text-[#FAF6EB] focus:outline-none focus:border-[#D4AF37]"
+                >
+                  {QURAN_RECITERS.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {/* Masking Toggle & Reset */}
-              <div className="sm:col-span-6 flex items-center justify-end gap-2.5 pt-4 sm:pt-0">
+              <div className="sm:col-span-3 flex items-center justify-end gap-2 pt-2 sm:pt-0">
                 <button
                   type="button"
                   onClick={() => (hideWordsMode ? handleRevealAllWords() : handleHideAllWords())}
-                  className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                     hideWordsMode
                       ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#B0891E] dark:text-[#F3E5AB]'
                       : 'border-[#B0891E]/25 dark:border-[#D4AF37]/25 bg-[#FAF8F5] dark:bg-[#09090B] text-[#365645] dark:text-[#CEC5AD]'
                   }`}
                 >
                   {hideWordsMode ? <EyeOff className="w-4 h-4 text-[#D4AF37]" /> : <Eye className="w-4 h-4" />}
-                  <span>{hideWordsMode ? 'Frosted Mask: Active' : 'Words Revealed'}</span>
+                  <span>{hideWordsMode ? 'Masked' : 'Revealed'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleResetContinuousSurah}
                   title="Reset Surah Page"
-                  className="min-h-[42px] px-3.5 rounded-xl border border-[#B0891E]/25 dark:border-[#D4AF37]/25 bg-[#FAF8F5] dark:bg-[#09090B] text-xs font-bold text-[#365645] dark:text-[#CEC5AD] hover:border-[#D4AF37] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  className="min-h-[44px] px-3 rounded-xl border border-[#B0891E]/25 dark:border-[#D4AF37]/25 bg-[#FAF8F5] dark:bg-[#09090B] text-xs font-bold text-[#365645] dark:text-[#CEC5AD] hover:border-[#D4AF37] inline-flex items-center gap-1 cursor-pointer transition-colors"
                 >
                   <RotateCcw className="w-4 h-4" />
                   <span>Reset</span>
@@ -847,12 +960,67 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
           )}
 
           {/* 1. Continuous Vertical Reading Flow Canvas (No Single Cards) */}
-          <div className="relative overflow-hidden rounded-3xl border border-[#D4AF37]/35 bg-white/70 dark:bg-[#121216]/85 backdrop-blur-xl p-6 sm:p-10 md:p-12 shadow-2xl space-y-8 min-h-[520px]">
+          <div className="relative rounded-3xl border border-[#D4AF37]/35 bg-white/70 dark:bg-[#121216]/85 backdrop-blur-xl p-6 sm:p-10 md:p-12 shadow-2xl space-y-8 min-h-[520px]">
             {/* Ambient Gold Radial Atmosphere */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -top-28 left-1/2 -translate-x-1/2 w-96 h-56 rounded-full bg-[#D4AF37]/10 blur-3xl"
+              className="pointer-events-none absolute -top-28 left-1/2 -translate-x-1/2 w-96 h-56 rounded-full bg-[#D4AF37]/10 blur-3xl overflow-hidden"
             />
+
+            {/* Floating Audio + Microphone Capsule pinned cleanly to upper corner of reading lane */}
+            <div className="sticky top-[56px] lg:top-4 z-30 flex justify-end pointer-events-none -mt-2 -mr-1 sm:-mr-3">
+              <div
+                role="region"
+                aria-label="Hifz Audio and Microphone Controls"
+                className="pointer-events-auto inline-flex items-center gap-1.5 px-2 py-1.5 rounded-full backdrop-blur-md bg-zinc-950/80 border border-[#D4AF37]/50 shadow-[0_6px_22px_rgba(0,0,0,0.45)]"
+              >
+                <button
+                  type="button"
+                  onClick={toggleCapsuleAudio}
+                  disabled={!isOnline && !audioPlaying}
+                  aria-label={audioPlaying ? 'Pause Sheikh audio' : 'Play current Ayah audio'}
+                  title={audioPlaying ? 'Pause Sheikh Audio' : 'Play Current Ayah'}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer disabled:opacity-40 ${
+                    audioPlaying
+                      ? 'bg-[#D4AF37] text-[#09090B] shadow-[0_0_12px_rgba(212,175,55,0.55)]'
+                      : 'text-[#F3E5AB] hover:bg-[#D4AF37]/20'
+                  }`}
+                >
+                  {audioPlaying ? (
+                    <Pause className="w-4 h-4 fill-current" />
+                  ) : (
+                    <Play className="w-4 h-4 fill-current translate-x-[0.5px]" />
+                  )}
+                </button>
+
+                <span className="h-5 w-px bg-[#D4AF37]/30" aria-hidden="true" />
+
+                <button
+                  type="button"
+                  onClick={toggleContinuousMic}
+                  aria-label={isListening ? 'Pause microphone' : 'Start microphone recitation'}
+                  aria-pressed={isListening}
+                  title={isListening ? 'Microphone Active — Tap to Mute' : 'Activate Continuous Mic'}
+                  className={`relative w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                    isListening
+                      ? 'bg-rose-600 text-white shadow-[0_0_14px_rgba(225,29,72,0.55)]'
+                      : 'bg-[#D4AF37]/15 text-[#F3E5AB] hover:bg-[#D4AF37]/30'
+                  }`}
+                >
+                  {isListening && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-full border-2 border-rose-400 animate-ping opacity-60"
+                    />
+                  )}
+                  {isListening ? (
+                    <Mic className="w-4 h-4 relative z-10" />
+                  ) : (
+                    <MicOff className="w-4 h-4 relative z-10" />
+                  )}
+                </button>
+              </div>
+            </div>
 
             {/* Surah Header Block */}
             <div className="relative text-center space-y-2 border-b border-[#B0891E]/15 dark:border-[#D4AF37]/15 pb-6">

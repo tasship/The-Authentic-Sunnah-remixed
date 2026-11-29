@@ -21,6 +21,7 @@ import {
   Search,
   Settings,
   Share2,
+  SlidersHorizontal,
   Sparkles,
   Volume2,
   X,
@@ -29,6 +30,7 @@ import { LastReadPosition } from '../hooks/useAppStore';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { QuranAudioPlayerController } from '../hooks/useQuranAudioPlayer';
 import {
+  ENGLISH_TRANSLATORS,
   fetchAllSurahs,
   fetchSurahDetail,
   fetchTafsirIbnKathir,
@@ -41,9 +43,11 @@ import {
   AyahEntry,
   DailyGoals,
   DailyHabitRecord,
+  EnglishTranslatorId,
   HifzStatus,
   QuranBookmark,
   QuranReaderMode,
+  QuranReciterId,
   QuranScript,
   QuranSubMode,
   ReaderSettings,
@@ -198,6 +202,7 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
   const [tafsirError, setTafsirError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [shareCardPayload, setShareCardPayload] = useState<ShareCardPayload | null>(null);
+  const [showQuickReaderMenu, setShowQuickReaderMenu] = useState(false);
 
   const stopAudio = useCallback(() => {
     if (audioRef.current) {
@@ -370,6 +375,40 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
     };
   }, [surahDetail, settings.quranReaderMode, settings.autoTrackScroll, timerRunning, onMarkVerseRead]);
 
+  // Synchronous Real-Time Audio-to-Text Auto-Scrolling & Kinetic Alignment
+  useEffect(() => {
+    if (
+      !audioPlayer.isPlaying ||
+      selectedSurahNumber === null ||
+      audioPlayer.selectedSurahNumber !== selectedSurahNumber ||
+      !surahDetail
+    ) {
+      return;
+    }
+    const currentAyahIdx = audioPlayer.activeAyahIndex;
+    if (currentAyahIdx < 0 || currentAyahIdx >= surahDetail.ayahs.length) return;
+
+    if (settings.quranReaderMode === 'card') {
+      setActiveAyahIndex(currentAyahIdx);
+    } else {
+      const activeAyah = surahDetail.ayahs[currentAyahIdx];
+      if (!activeAyah) return;
+      const el = document.querySelector(
+        `[data-ayah-key="${surahDetail.surah.number}:${activeAyah.numberInSurah}"]`
+      );
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+  }, [
+    audioPlayer.isPlaying,
+    audioPlayer.selectedSurahNumber,
+    audioPlayer.activeAyahIndex,
+    selectedSurahNumber,
+    settings.quranReaderMode,
+    surahDetail,
+  ]);
+
   const playAyahEntry = useCallback(
     (surahNumber: number, ayah: AyahEntry) => {
       if (audioPlayer.isPlaying) {
@@ -489,15 +528,28 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
   );
 
   const toggleAyahAudio = useCallback(
-    (surahNumber: number, ayah: AyahEntry) => {
+    (surahNumber: number, ayah: AyahEntry, ayahIndex?: number) => {
       const verseKey = `${surahNumber}:${ayah.numberInSurah}`;
+      if (
+        audioPlayer.isPlaying &&
+        audioPlayer.selectedSurahNumber === surahNumber &&
+        (ayahIndex !== undefined ? audioPlayer.activeAyahIndex === ayahIndex : true)
+      ) {
+        audioPlayer.togglePlayPause();
+        return;
+      }
       if (playingAyahKey === verseKey && audioRef.current) {
         stopAudio();
         return;
       }
+      if (audioPlayer.selectedSurahNumber === surahNumber && ayahIndex !== undefined) {
+        stopAudio();
+        audioPlayer.seekToAyah(ayahIndex, true);
+        return;
+      }
       playAyahEntry(surahNumber, ayah);
     },
-    [playingAyahKey, playAyahEntry, stopAudio]
+    [audioPlayer, playingAyahKey, playAyahEntry, stopAudio]
   );
 
   const effectiveTafsirLang: TafsirLanguage =
@@ -761,6 +813,7 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
         {modeSwitcherBar}
         <HifzTrackerHub
           settings={settings}
+          onUpdateSettings={onUpdateSettings}
           hifzProgress={hifzProgress}
           onUpdateSurahHifz={onUpdateSurahHifz}
           initialSurahNumber={selectedSurahNumber || lastRead.surahNumber}
@@ -828,6 +881,21 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
                   </button>
                 ))}
               </div>
+
+              <button
+                type="button"
+                onClick={() => setShowQuickReaderMenu((v) => !v)}
+                aria-label="Reading Translation and Script Options"
+                aria-expanded={showQuickReaderMenu}
+                title="English Translation & Script"
+                className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                  showQuickReaderMenu
+                    ? 'border-[#D4AF37] bg-[#D4AF37] text-[#04180F]'
+                    : 'border-[#B0891E]/25 dark:border-[#D4AF37]/30 bg-white/80 dark:bg-[#141417]/80 text-[#092A1B] dark:text-[#F3E5AB] hover:border-[#D4AF37]'
+                }`}
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+              </button>
 
               <button
                 type="button"
@@ -936,6 +1004,23 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
                     <option value="simple">Simple</option>
                   </select>
 
+                  <select
+                    aria-label="English Quran Translation"
+                    value={settings.englishTranslator}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        englishTranslator: e.target.value as EnglishTranslatorId,
+                      })
+                    }
+                    className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#B0891E]/25 dark:border-[#D4AF37]/25 bg-[#F9F6EE] dark:bg-[#04180F] text-xs font-medium max-w-[220px]"
+                  >
+                    {ENGLISH_TRANSLATORS.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+
                   <button
                     type="button"
                     onClick={() => onUpdateSettings({ autoAdvanceAudio: !settings.autoAdvanceAudio })}
@@ -950,21 +1035,26 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    className="text-[11px] text-[#365645] dark:text-[#CEC5AD] hover:text-[#B0891E] dark:hover:text-[#F3E5AB] cursor-pointer"
-                    title="Change Quran reciter in Settings"
-                  >
-                    Reciter:{' '}
-                    <strong className="text-[#B0891E] dark:text-[#F3E5AB]">
-                      {(
-                        QURAN_RECITERS.find((r) => r.id === settings.quranReciter) ||
-                        QURAN_RECITERS[0]
-                      ).label}
-                    </strong>
-                  </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#365645] dark:text-[#CEC5AD]">
+                    <span>Reciter:</span>
+                    <select
+                      aria-label="Quick Reciter Select"
+                      value={settings.quranReciter}
+                      onChange={(e) => {
+                        const next = e.target.value as QuranReciterId;
+                        onUpdateSettings({ quranReciter: next });
+                        audioPlayer.setReciter(next);
+                      }}
+                      className="min-h-[30px] px-2 py-0.5 rounded-lg border border-[#B0891E]/25 dark:border-[#D4AF37]/30 bg-[#F9F6EE] dark:bg-[#04180F] text-xs font-bold text-[#B0891E] dark:text-[#F3E5AB] max-w-[200px]"
+                    >
+                      {QURAN_RECITERS.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.shortLabel || r.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
 
                   {surahDetail && (
                     <button
@@ -992,6 +1082,116 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
               </div>
             </div>
           </>
+        )}
+
+        {/* In-Module Quran Reading Settings Menu (English Translation, Script, Reciter) */}
+        {showQuickReaderMenu && (
+          <div className="shrink-0 rounded-2xl border border-[#D4AF37]/40 bg-white dark:bg-[#141417] p-4 shadow-xl space-y-3 animate-fade-in">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-display text-sm font-bold text-[#092A1B] dark:text-[#FAF6EB]">
+                Quran Reading Options
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowQuickReaderMenu(false)}
+                aria-label="Close Reading Options"
+                className="min-h-[32px] min-w-[32px] rounded-lg flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block space-y-1 sm:col-span-2">
+                <span className="text-[11px] font-semibold text-[#365645] dark:text-[#CEC5AD]">
+                  Reciter Voice (Sheikh Umar Sildinskiy & High-Reliability CDNs)
+                </span>
+                <select
+                  aria-label="Quran Reciter Selector"
+                  value={settings.quranReciter}
+                  onChange={(e) => {
+                    const next = e.target.value as QuranReciterId;
+                    onUpdateSettings({ quranReciter: next });
+                    audioPlayer.setReciter(next);
+                  }}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-[#B0891E]/25 dark:border-[#D4AF37]/30 bg-[#F9F6EE] dark:bg-[#09090B] text-xs font-semibold text-[#092A1B] dark:text-[#FAF6EB]"
+                >
+                  {QURAN_RECITERS.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label} ({r.arabicName}) · {r.style}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold text-[#365645] dark:text-[#CEC5AD]">
+                  English Translation Stream
+                </span>
+                <select
+                  aria-label="English Translation Selector"
+                  value={settings.englishTranslator}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      englishTranslator: e.target.value as EnglishTranslatorId,
+                    })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-[#B0891E]/25 dark:border-[#D4AF37]/30 bg-[#F9F6EE] dark:bg-[#09090B] text-xs font-semibold text-[#092A1B] dark:text-[#FAF6EB]"
+                >
+                  {ENGLISH_TRANSLATORS.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold text-[#365645] dark:text-[#CEC5AD]">
+                  Arabic Script
+                </span>
+                <select
+                  aria-label="Arabic Script Selector"
+                  value={settings.quranScript}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      quranScript: e.target.value as QuranScript,
+                    })
+                  }
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-[#B0891E]/25 dark:border-[#D4AF37]/30 bg-[#F9F6EE] dark:bg-[#09090B] text-xs font-semibold text-[#092A1B] dark:text-[#FAF6EB]"
+                >
+                  <option value="uthmani">Standard Uthmani</option>
+                  <option value="indopak">Indo-Pak / Nastaliq</option>
+                  <option value="simple">Simple Clean Arabic</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.showTransliteration}
+                  onChange={(e) =>
+                    onUpdateSettings({ showTransliteration: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-[#D4AF37]"
+                />
+                <span>Show Transliteration</span>
+              </label>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowQuickReaderMenu(false);
+                  onOpenSettings();
+                }}
+                className="text-xs font-semibold text-[#B0891E] dark:text-[#D4AF37] hover:underline cursor-pointer"
+              >
+                All Settings &rarr;
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Loading / Error State */}
@@ -1024,7 +1224,11 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
           (() => {
             const verseKey = `${surahDetail.surah.number}:${activeAyah.numberInSurah}`;
             const isBookmarked = bookmarkSet.has(verseKey);
-            const isPlaying = playingAyahKey === verseKey;
+            const isAudioPlaying =
+              audioPlayer.isPlaying &&
+              audioPlayer.selectedSurahNumber === surahDetail.surah.number &&
+              audioPlayer.activeAyahIndex === activeAyahIndex;
+            const isPlaying = playingAyahKey === verseKey || isAudioPlaying;
             const integrityCheck = verifyAyahTextIntegrity(surahDetail, activeAyahIndex);
 
             return (
@@ -1039,12 +1243,18 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
                         <>
                           <button
                             type="button"
-                            onClick={() => toggleAyahAudio(surahDetail.surah.number, activeAyah)}
+                            onClick={() =>
+                              toggleAyahAudio(
+                                surahDetail.surah.number,
+                                activeAyah,
+                                activeAyahIndex
+                              )
+                            }
                             aria-label={isPlaying ? 'Pause Ayah Recitation' : 'Play Ayah Recitation'}
                             title={isPlaying ? 'Pause Recitation' : 'Play Recitation'}
                             className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
                               isPlaying
-                                ? 'bg-[#D4AF37] text-[#09090B] shadow-sm'
+                                ? 'bg-[#D4AF37] text-[#09090B] shadow-sm ring-1 ring-[#D4AF37]'
                                 : 'text-[#092A1B] dark:text-[#F3E5AB] hover:bg-[#D4AF37]/15'
                             }`}
                           >
@@ -1137,7 +1347,23 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
                             }}
                             className={`${arabicFontClass} leading-[2.15] text-center text-[#092A1B] dark:text-[#FAF6EB]`}
                           >
-                            {integrityCheck.verifiedText}{' '}
+                            {isAudioPlaying && audioPlayer.activeWordIndex !== null
+                              ? integrityCheck.verifiedText
+                                  .trim()
+                                  .split(/\s+/)
+                                  .map((word, wIdx) => (
+                                    <span
+                                      key={wIdx}
+                                      className={
+                                        wIdx === audioPlayer.activeWordIndex
+                                          ? 'inline-block px-1.5 py-0.5 mx-0.5 rounded-lg text-[#D4AF37] bg-[#D4AF37]/25 font-bold shadow-[0_0_14px_rgba(212,175,55,0.5)] scale-105 transition-all duration-150'
+                                          : 'inline-block px-0.5 transition-colors'
+                                      }
+                                    >
+                                      {word}{' '}
+                                    </span>
+                                  ))
+                              : integrityCheck.verifiedText}{' '}
                             <span className="text-[#B0891E] dark:text-[#D4AF37] text-[0.82em] mx-1">
                               ﴿{toArabicIndic(activeAyah.numberInSurah)}﴾
                             </span>
@@ -1341,17 +1567,23 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
               const verseKey = `${surahDetail.surah.number}:${ayah.numberInSurah}`;
               const isRead = readVersesSet.has(verseKey);
               const isBookmarked = bookmarkSet.has(verseKey);
-              const isPlaying = playingAyahKey === verseKey;
+              const isThisAyahActive =
+                audioPlayer.isPlaying &&
+                audioPlayer.selectedSurahNumber === surahDetail.surah.number &&
+                audioPlayer.activeAyahIndex === idx;
+              const isPlaying = playingAyahKey === verseKey || isThisAyahActive;
               const verseCheck = verifyAyahTextIntegrity(surahDetail, idx);
 
               return (
                 <article
                   key={ayah.number}
                   data-ayah-key={verseKey}
-                  className={`rounded-2xl border transition-colors p-5 sm:p-6 ${
-                    isRead
-                      ? 'border-[#D4AF37]/50 bg-[#D4AF37]/[0.06] dark:bg-[#0A3321]/75'
-                      : 'border-[#B0891E]/20 dark:border-[#D4AF37]/20 bg-white dark:bg-[#062115]'
+                  className={`rounded-2xl border transition-all duration-200 p-5 sm:p-6 ${
+                    isThisAyahActive
+                      ? 'border-[#D4AF37] ring-2 ring-[#D4AF37] shadow-[0_0_24px_rgba(212,175,55,0.22)] bg-[#D4AF37]/[0.10] dark:bg-[#D4AF37]/15'
+                      : isRead
+                        ? 'border-[#D4AF37]/50 bg-[#D4AF37]/[0.06] dark:bg-[#0A3321]/75'
+                        : 'border-[#B0891E]/20 dark:border-[#D4AF37]/20 bg-white dark:bg-[#062115]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#B0891E]/10 dark:border-[#D4AF37]/10">
@@ -1398,7 +1630,23 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
                         style={{ fontSize: `${settings.arabicFontSize}px` }}
                         className={`${arabicFontClass} leading-[2.25] text-[#092A1B] dark:text-[#FAF6EB] group-hover:text-[#B0891E] dark:group-hover:text-[#F3E5AB] transition-colors`}
                       >
-                        {verseCheck.verifiedText}{' '}
+                        {isThisAyahActive && audioPlayer.activeWordIndex !== null
+                          ? verseCheck.verifiedText
+                              .trim()
+                              .split(/\s+/)
+                              .map((word, wIdx) => (
+                                <span
+                                  key={wIdx}
+                                  className={
+                                    wIdx === audioPlayer.activeWordIndex
+                                      ? 'inline-block px-1.5 py-0.5 mx-0.5 rounded-lg text-[#D4AF37] bg-[#D4AF37]/30 font-bold shadow-[0_0_12px_rgba(212,175,55,0.5)] scale-105 transition-all duration-150'
+                                      : 'inline-block px-0.5 transition-colors'
+                                  }
+                                >
+                                  {word}{' '}
+                                </span>
+                              ))
+                          : verseCheck.verifiedText}{' '}
                         <span className="text-[#B0891E] dark:text-[#D4AF37] text-[0.82em] mx-1">
                           ﴿{toArabicIndic(ayah.numberInSurah)}﴾
                         </span>
@@ -1455,7 +1703,7 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
                   <div className="mt-4 pt-3 border-t border-[#B0891E]/10 dark:border-[#D4AF37]/10 flex flex-wrap items-center gap-2">
                     {isOnline && (
                       <button
-                        onClick={() => toggleAyahAudio(surahDetail.surah.number, ayah)}
+                        onClick={() => toggleAyahAudio(surahDetail.surah.number, ayah, idx)}
                         className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
                           isPlaying
                             ? 'border-[#D4AF37] bg-[#D4AF37] text-[#04180F]'

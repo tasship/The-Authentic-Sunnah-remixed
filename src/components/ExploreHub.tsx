@@ -79,6 +79,7 @@ interface ExploreHubProps {
   onClearInitialSeerahFocus?: () => void;
   onOpenSettings: () => void;
   onOpenListenQuran?: () => void;
+  onUpdateSettings?: (patch: Partial<ReaderSettings>) => void;
   hifzProgress: Record<number, SurahHifzProgress>;
   onUpdateSurahHifz: (
     surahNumber: number,
@@ -146,6 +147,7 @@ export const ExploreHub: React.FC<ExploreHubProps> = ({
   onClearInitialSeerahFocus,
   onOpenSettings,
   onOpenListenQuran,
+  onUpdateSettings,
   hifzProgress,
   onUpdateSurahHifz,
   fastingLog,
@@ -673,6 +675,7 @@ export const ExploreHub: React.FC<ExploreHubProps> = ({
         {activeModule === 'hifz' && (
           <HifzTrackerHub
             settings={settings}
+            onUpdateSettings={onUpdateSettings}
             hifzProgress={hifzProgress}
             onUpdateSurahHifz={onUpdateSurahHifz}
           />

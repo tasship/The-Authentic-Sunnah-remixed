@@ -192,11 +192,32 @@ export const DIRTY_DOZEN_CASES: SecurityTestCase[] = [
 
 export function evaluateDirtyDozenContract(): { passed: number; failed: number } {
   const ALLOWED_THEMES = new Set([
+    'royal_ivory',
+    'sage_serenity',
+    'pearl_majesty',
+    'celestial_blue',
+    'desert_sand',
+    'lavender_grace',
+    'rose_quartz',
+    'andalusian_pearl',
+    'mint_oasis',
+    'scholars_manuscript',
     'obsidian_black',
+    'imperial_burgundy',
+    'emerald_dynasty',
+    'graphite_titanium',
+    'cosmic_amethyst',
+    'obsidian_leather',
+    'abyssal_teal',
+    'black_copper',
+    'storm_sovereign',
+    'arabian_dusk',
+    'full_shining_gold',
+    'full_shining_silver',
+    'warm_alabaster',
     'cosmic_nebula',
     'midnight_charcoal',
     'emerald_shadow',
-    'warm_alabaster',
   ]);
   const INSTALL_KEYS = [
     'installId',

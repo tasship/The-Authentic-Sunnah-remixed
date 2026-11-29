@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { idbGet, idbSet } from '../services/offlineDb';
 import { fetchVerseOfTheDay } from '../services/quranApi';
 import {
   addMinutesToHHMM,
@@ -10,10 +11,12 @@ import { DailySalahTimings, ReaderSettings } from '../types';
 import { getTodayKey } from '../utils/arabic';
 
 const FIRED_KEY = 'tas_notifications_fired_v1';
+export const SW_SADAQAH_FIRED_KEY = 'tas_sw_sadaqah_fired_date_v1';
+export const SW_SADAQAH_CONFIG_KEY = 'tas_sw_sadaqah_config_v1';
 export const LOCKED_SADAQAH_TIME = '06:00';
 export const SADAQAH_NOTIFICATION_TITLE = 'Share The Authentic Sunnah — Sadaqah Jariyah 🌙';
 export const SADAQAH_NOTIFICATION_BODY =
-  'Start your morning with continuous reward! Invite a friend or family member to The Authentic Sunnah today.';
+  'Start your morning with continuous reward! Click here to share the application link directly from your dashboard.';
 
 async function dispatchBrowserNotification(
   title: string,
@@ -69,6 +72,56 @@ export function useNotifications(
     if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
     return Notification.permission;
   });
+
+  // Keep Service Worker background 6:00 AM scheduler synced with user preference & permission
+  useEffect(() => {
+    const sadaqahEnabled =
+      permission === 'granted' &&
+      settings.notifications.enabled &&
+      settings.notifications.sadaqahReminderEnabled !== false;
+
+    void idbSet('kv', SW_SADAQAH_CONFIG_KEY, { enabled: sadaqahEnabled });
+
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.ready
+        .then(async (reg) => {
+          reg.active?.postMessage({
+            type: 'SYNC_SADAQAH_SCHEDULE',
+            enabled: sadaqahEnabled,
+          });
+          // Register Periodic Background Sync for 6:00 AM reminder when browser supports it
+          const periodicSync = (reg as unknown as {
+            periodicSync?: { register: (tag: string, opts: { minInterval: number }) => Promise<void> };
+          }).periodicSync;
+          if (sadaqahEnabled && periodicSync) {
+            try {
+              await periodicSync.register('sadaqah-daily-6am', {
+                minInterval: 60 * 60 * 1000, // 1 hour minimum check cadence
+              });
+            } catch {
+              // Periodic Sync permission optional
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  }, [
+    permission,
+    settings.notifications.enabled,
+    settings.notifications.sadaqahReminderEnabled,
+  ]);
+
+  // Listen for Service Worker notification click messages when window was already open
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'OPEN_SADAQAH_SHARE') {
+        window.dispatchEvent(new CustomEvent('tas-open-sadaqah-share'));
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+  }, []);
 
   const requestPermission = useCallback(async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) {
@@ -147,18 +200,24 @@ export function useNotifications(
       };
 
       if (settings.notifications.enabled) {
-        // 1. Strictly locked 6:00 AM Daily Sadaqah Jariyah Notification
+        // 1. Strictly locked 6:00 AM Daily Sadaqah Jariyah Notification (synced with Service Worker)
         if (
           settings.notifications.sadaqahReminderEnabled !== false &&
           hhmm === LOCKED_SADAQAH_TIME &&
           !firedToday['sadaqah_6am']
         ) {
-          markFired('sadaqah_6am');
-          await dispatchBrowserNotification(
-            SADAQAH_NOTIFICATION_TITLE,
-            SADAQAH_NOTIFICATION_BODY,
-            'share-sadaqah'
-          );
+          const swFiredDate = await idbGet<string>('kv', SW_SADAQAH_FIRED_KEY);
+          if (swFiredDate !== today) {
+            markFired('sadaqah_6am');
+            await idbSet('kv', SW_SADAQAH_FIRED_KEY, today);
+            await dispatchBrowserNotification(
+              SADAQAH_NOTIFICATION_TITLE,
+              SADAQAH_NOTIFICATION_BODY,
+              'share-sadaqah'
+            );
+          } else {
+            markFired('sadaqah_6am');
+          }
         }
 
         // 2. Daily Verse Notification
