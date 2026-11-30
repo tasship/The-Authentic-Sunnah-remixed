@@ -1263,7 +1263,7 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block space-y-1 sm:col-span-2">
                 <span className="text-[11px] font-semibold text-[#365645] dark:text-[#CEC5AD]">
-                  Reciter Voice (Sheikh Umar Sildinskiy & High-Reliability CDNs)
+                  Reciter Voice
                 </span>
                 <select
                   aria-label="Quran Reciter Selector"
@@ -1326,19 +1326,7 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
               </label>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={settings.showTransliteration}
-                  onChange={(e) =>
-                    onUpdateSettings({ showTransliteration: e.target.checked })
-                  }
-                  className="w-4 h-4 accent-[#D4AF37]"
-                />
-                <span>Show Transliteration</span>
-              </label>
-
+            <div className="flex items-center justify-end pt-1">
               <button
                 type="button"
                 onClick={() => {
@@ -1530,19 +1518,8 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
                         </div>
                       )}
 
-                      {/* Zone B: Enlarged Centered Transliteration & Translation Block */}
+                      {/* Zone B: Pure Translation Block */}
                       <div className="w-full max-w-lg mx-auto space-y-3 text-center">
-                        {settings.showTransliteration && activeAyah.transliteration && (
-                          <p
-                            style={{
-                              fontSize: `clamp(15px, 3.8vw, 17px)`,
-                            }}
-                            className="italic leading-relaxed text-[#43574C] dark:text-[#C8C3B4]"
-                          >
-                            {activeAyah.transliteration}
-                          </p>
-                        )}
-
                         {showEnglish && (
                           <p
                             style={{
@@ -1811,12 +1788,6 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
                         </span>
                       </p>
                     </button>
-                  )}
-
-                  {settings.showTransliteration && ayah.transliteration && (
-                    <p className="mt-3 text-xs sm:text-sm italic text-[#B0891E] dark:text-[#D4AF37]/90 leading-relaxed">
-                      {ayah.transliteration}
-                    </p>
                   )}
 
                   <div

@@ -94,7 +94,7 @@ const DEFAULT_SETTINGS: ReaderSettings = {
   quranReciter: 'yasser_dosari',
   autoAdvanceAudio: true,
   showArabic: true,
-  showTransliteration: true,
+  showTransliteration: false,
   translationDisplay: 'english',
   englishTranslator: 'en.khattab',
   urduTranslator: 'ur.jalandhry',

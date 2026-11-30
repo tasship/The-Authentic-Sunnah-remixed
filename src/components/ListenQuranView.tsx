@@ -206,8 +206,7 @@ export const ListenQuranView: React.FC<ListenQuranViewProps> = ({ player, settin
                 : `Surah ${player.selectedSurahNumber}`}
             </h2>
             <p className="text-xs sm:text-sm text-[#CEC5AD] tabular-nums">
-              {player.reciterMeta.label}
-              {activeSurah ? ` · Verse ${player.activeAyahIndex + 1} of ${activeSurah.numberOfAyahs}` : ''}
+              {activeSurah ? `Verse ${player.activeAyahIndex + 1} of ${activeSurah.numberOfAyahs}` : ''}
             </p>
           </div>
         </div>
@@ -596,12 +595,6 @@ export const ListenQuranView: React.FC<ListenQuranViewProps> = ({ player, settin
                       <span className="text-[#B0891E] dark:text-[#D4AF37] text-[0.78em] mx-1">
                         ﴿{toArabicIndic(ayah.numberInSurah)}﴾
                       </span>
-                    </p>
-                  )}
-
-                  {settings.showTransliteration && ayah.transliteration && (
-                    <p className="text-sm italic leading-relaxed text-[#B0891E] dark:text-[#F3E5AB]/90">
-                      {ayah.transliteration}
                     </p>
                   )}
 

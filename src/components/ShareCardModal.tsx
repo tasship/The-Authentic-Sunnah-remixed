@@ -175,12 +175,17 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({ payload, onClose
                     }`}
                   >
                     <span
-                      className="w-6 h-6 rounded-lg shrink-0 border"
+                      className="w-7 h-7 rounded-lg shrink-0 border flex items-center justify-center p-0.5"
                       style={{
-                        backgroundColor: tmpl.bgColor,
+                        background: `radial-gradient(circle, ${tmpl.bgColor}, ${tmpl.edgeColor})`,
                         borderColor: tmpl.ornamentColor,
                       }}
-                    />
+                    >
+                      <span
+                        className="w-full h-full rounded-[4px] border opacity-75"
+                        style={{ borderColor: tmpl.ornamentColor }}
+                      />
+                    </span>
                     <span className="text-xs font-semibold leading-tight truncate">
                       {tmpl.label}
                     </span>

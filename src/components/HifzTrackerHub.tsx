@@ -1,14 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   Award,
   BookOpen,
-  Check,
   CheckCircle2,
   ChevronRight,
-  Eye,
-  EyeOff,
-  Flame,
+  Lock,
   Mic,
   MicOff,
   Pause,
@@ -18,7 +14,6 @@ import {
   Search,
   Sparkles,
   Volume2,
-  WifiOff,
 } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import {
@@ -57,6 +52,7 @@ interface HifzTrackerHubProps {
 type HifzTab = 'voice' | 'progress';
 type ProgressFilter = 'all' | 'memorizing' | 'memorized' | 'not_started';
 type WordState = 'pending' | 'correct' | 'mistake';
+type CorrectionReason = 'wrong' | 'skipped' | 'hesitation';
 
 interface ContinuousWordItem {
   globalIndex: number;
@@ -65,17 +61,26 @@ interface ContinuousWordItem {
   globalAyahNumber: number;
   wordIndexInAyah: number;
   rawWord: string;
+  isFirstWordOfAyah: boolean;
   isLastWordOfAyah: boolean;
-  transliterationHint?: string;
-  translationSnippet?: string;
+}
+
+interface VerseLineBlock {
+  ayahIndex: number;
+  ayahNumberInSurah: number;
+  globalAyahNumber: number;
+  startGlobalIdx: number;
+  endGlobalIdx: number;
+  words: ContinuousWordItem[];
 }
 
 interface MistakeInfo {
   globalWordIndex: number;
+  ayahNumberInSurah: number;
+  verseStartIdx: number;
+  verseEndIdx: number;
   expectedArabic: string;
-  spokenWord: string;
-  transliterationHint?: string;
-  reason: 'wrong' | 'skipped' | 'hesitation';
+  reason: CorrectionReason;
 }
 
 interface SpeechRecognitionAlternativeLike {
@@ -105,7 +110,7 @@ interface SpeechRecognitionLike {
 }
 
 const TOTAL_QURAN_AYAHS = 6236;
-const QUIET_CORRECTION_DELAY_MS = 5000; // Strict 5 continuous seconds
+const QUIET_CORRECTION_DELAY_MS = 5000; // Strict 5 continuous seconds hesitation buffer
 
 function normalizeArabicWord(word: string): string {
   return word
@@ -163,94 +168,100 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
   hifzProgress,
   onUpdateSurahHifz,
   initialSurahNumber,
-  initialAyahNumber,
 }) => {
   const isOnline = useOnlineStatus();
   const [activeTab, setActiveTab] = useState<HifzTab>('voice');
   const [surahs, setSurahs] = useState<SurahSummary[]>([]);
-  const [surahsLoading, setSurahsLoading] = useState(true);
   const [progressFilter, setProgressFilter] = useState<ProgressFilter>('all');
   const [surahSearch, setSurahSearch] = useState('');
 
-  // Selected Surah for Continuous Hifz Flow
+  // Selected Surah for Continuous Listen & Reveal Flow
   const [voiceSurahNum, setVoiceSurahNum] = useState<number>(initialSurahNumber || 1);
   const [surahDetail, setSurahDetail] = useState<SurahDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
-  // Continuous Canvas State
-  const [hideWordsMode, setHideWordsMode] = useState(true);
+  // Strict Listen & Reveal Word States
   const [wordStates, setWordStates] = useState<WordState[]>([]);
   const [cursorIndex, setCursorIndex] = useState(0);
-  const [peekingIndices, setPeekingIndices] = useState<Record<number, boolean>>({});
   const [mistakeInfo, setMistakeInfo] = useState<MistakeInfo | null>(null);
   const [activeCorrectionWordIdx, setActiveCorrectionWordIdx] = useState<number | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [speechError, setSpeechError] = useState<string | null>(null);
-  const [lastHeardText, setLastHeardText] = useState('');
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [showCelebration, setShowCelebration] = useState(false);
 
-  // References for non-stop continuous mic & timer loops
+  // Continuous mic, audio correction, and tokenizer cursor refs
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const sheikhAudioRef = useRef<HTMLAudioElement | null>(null);
   const silenceTimerRef = useRef<number | null>(null);
+  const fallbackTimerRef = useRef<number | null>(null);
+  const consumedTokensPerResultRef = useRef<Map<number, number>>(new Map());
   const userWantsMicRef = useRef(false);
   const isPausedForCorrectionRef = useRef(false);
   const cursorIndexRef = useRef(0);
   cursorIndexRef.current = cursorIndex;
   const isMountedRef = useRef(true);
   const wordRefs = useRef<Map<number, HTMLElement>>(new Map());
+  const startListeningInstanceRef = useRef<() => void>(() => {});
 
-  // Continuous Words Array built across all Ayahs of selected Surah
-  const continuousWords = useMemo<ContinuousWordItem[]>(() => {
+  // Build Verse Line Blocks and Continuous Words Array across all Ayahs
+  const { continuousWords, verseBlocks } = useMemo<{
+    continuousWords: ContinuousWordItem[];
+    verseBlocks: VerseLineBlock[];
+  }>(() => {
     if (!surahDetail || !surahDetail.ayahs || surahDetail.ayahs.length === 0) {
-      return [];
+      return { continuousWords: [], verseBlocks: [] };
     }
 
-    const result: ContinuousWordItem[] = [];
+    const words: ContinuousWordItem[] = [];
+    const blocks: VerseLineBlock[] = [];
     let globalIdx = 0;
 
     surahDetail.ayahs.forEach((ayah, aIdx) => {
       const rawTokens = ayah.arabicText.trim().split(/\s+/).filter(Boolean);
-      const translitTokens = ayah.transliteration?.trim().split(/\s+/).filter(Boolean) || [];
+      const blockStart = globalIdx;
+      const blockWords: ContinuousWordItem[] = [];
 
       rawTokens.forEach((rawWord, wIdx) => {
-        const isLast = wIdx === rawTokens.length - 1;
-        const hint =
-          translitTokens.length === rawTokens.length
-            ? translitTokens[wIdx]
-            : translitTokens[
-                Math.min(
-                  translitTokens.length - 1,
-                  Math.round((wIdx / Math.max(1, rawTokens.length)) * translitTokens.length)
-                )
-              ] || undefined;
-
-        result.push({
+        const item: ContinuousWordItem = {
           globalIndex: globalIdx,
           ayahIndex: aIdx,
           ayahNumberInSurah: ayah.numberInSurah,
           globalAyahNumber: ayah.number,
           wordIndexInAyah: wIdx,
           rawWord,
-          isLastWordOfAyah: isLast,
-          transliterationHint: hint,
-          translationSnippet: ayah.englishText,
-        });
-
+          isFirstWordOfAyah: wIdx === 0,
+          isLastWordOfAyah: wIdx === rawTokens.length - 1,
+        };
+        words.push(item);
+        blockWords.push(item);
         globalIdx++;
       });
+
+      if (blockWords.length > 0) {
+        blocks.push({
+          ayahIndex: aIdx,
+          ayahNumberInSurah: ayah.numberInSurah,
+          globalAyahNumber: ayah.number,
+          startGlobalIdx: blockStart,
+          endGlobalIdx: globalIdx - 1,
+          words: blockWords,
+        });
+      }
     });
 
-    return result;
+    return { continuousWords: words, verseBlocks: blocks };
   }, [surahDetail]);
 
   const continuousWordsRef = useRef<ContinuousWordItem[]>([]);
   continuousWordsRef.current = continuousWords;
+  const verseBlocksRef = useRef<VerseLineBlock[]>([]);
+  verseBlocksRef.current = verseBlocks;
   const surahDetailRef = useRef<SurahDetail | null>(null);
   surahDetailRef.current = surahDetail;
   const voiceSurahNumRef = useRef(voiceSurahNum);
   voiceSurahNumRef.current = voiceSurahNum;
+
   const [selectedReciterId, setSelectedReciterId] = useState<QuranReciterId>(settings.quranReciter);
   useEffect(() => {
     setSelectedReciterId(settings.quranReciter);
@@ -260,7 +271,6 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
   reciterIdRef.current = selectedReciterId;
   const reciterMeta = useMemo(() => getReciterMeta(selectedReciterId), [selectedReciterId]);
 
-  // Lifecycle
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -271,21 +281,17 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
   // Load 114 Surahs Directory
   useEffect(() => {
     let mounted = true;
-    setSurahsLoading(true);
     fetchAllSurahs()
       .then((list) => {
         if (mounted) setSurahs(list);
       })
-      .catch(() => {})
-      .finally(() => {
-        if (mounted) setSurahsLoading(false);
-      });
+      .catch(() => {});
     return () => {
       mounted = false;
     };
   }, []);
 
-  // Fetch Full Surah Detail for Continuous Reading
+  // Fetch Full Surah Detail (Uthmani script for accurate Arabic word tokens)
   useEffect(() => {
     let mounted = true;
     setDetailLoading(true);
@@ -310,15 +316,14 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
     };
   }, [voiceSurahNum, settings.englishTranslator, settings.urduTranslator, settings.romanUrduTranslator]);
 
-  // Reset words state on Surah change
+  // Reset all words behind frosted-glass canvas on Surah change (zero ghost words)
   useEffect(() => {
     setWordStates(Array.from({ length: continuousWords.length }, () => 'pending'));
     setCursorIndex(0);
     cursorIndexRef.current = 0;
-    setPeekingIndices({});
+    consumedTokensPerResultRef.current.clear();
     setMistakeInfo(null);
     setActiveCorrectionWordIdx(null);
-    setLastHeardText('');
     setShowCelebration(false);
   }, [voiceSurahNum, continuousWords.length]);
 
@@ -329,7 +334,15 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
     }
   }, []);
 
+  const clearFallbackTimer = useCallback(() => {
+    if (fallbackTimerRef.current !== null) {
+      window.clearTimeout(fallbackTimerRef.current);
+      fallbackTimerRef.current = null;
+    }
+  }, []);
+
   const teardownRecognitionHardware = useCallback(() => {
+    consumedTokensPerResultRef.current.clear();
     if (recognitionRef.current) {
       try {
         recognitionRef.current.onresult = null;
@@ -344,6 +357,7 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
   }, []);
 
   const stopAudioPronunciation = useCallback(() => {
+    clearFallbackTimer();
     if (sheikhAudioRef.current) {
       sheikhAudioRef.current.pause();
       sheikhAudioRef.current.onended = null;
@@ -352,7 +366,7 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
     }
     setAudioPlaying(false);
     setActiveCorrectionWordIdx(null);
-  }, []);
+  }, [clearFallbackTimer]);
 
   const stopListening = useCallback(() => {
     userWantsMicRef.current = false;
@@ -363,15 +377,14 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
     setIsListening(false);
   }, [clearSilenceTimer, stopAudioPronunciation, teardownRecognitionHardware]);
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => {
       clearSilenceTimer();
+      clearFallbackTimer();
       stopListening();
     };
-  }, [clearSilenceTimer, stopListening]);
+  }, [clearFallbackTimer, clearSilenceTimer, stopListening]);
 
-  // Auto-scroll continuous page to keep the active unblurring word in view
   const scrollWordIntoView = useCallback((index: number) => {
     const el = wordRefs.current.get(index);
     if (el) {
@@ -379,16 +392,32 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
     }
   }, []);
 
-  // 5-Second Silence Buffer: Play Sheikh Guidance Audio & Seamlessly Reactivate Continuous Mic
+  /**
+   * Automated Error / Skip / 5s-Silence Loop:
+   * 1. Flags active word in sharp red outline.
+   * 2. Pauses mic stream and plays the precise Ayah clip in active Sheikh's voice.
+   * 3. On audio completion, automatically wipes the current verse line block's tracking state
+   *    back to 'pending' and forces the user to repeat cleanly from the beginning of that verse block.
+   */
   const triggerSheikhCorrection = useCallback(
-    (targetWordIdx: number, reason: 'wrong' | 'skipped' | 'hesitation') => {
+    (targetWordIdx: number, reason: CorrectionReason) => {
+      if (isPausedForCorrectionRef.current) return;
+
       const words = continuousWordsRef.current;
+      const blocks = verseBlocksRef.current;
       if (targetWordIdx < 0 || targetWordIdx >= words.length) return;
 
       const targetWord = words[targetWordIdx];
-      const detail = surahDetailRef.current;
-      if (!detail) return;
+      const targetBlock = blocks.find((b) => b.ayahIndex === targetWord.ayahIndex);
+      const verseStartIdx = targetBlock ? targetBlock.startGlobalIdx : targetWordIdx;
+      const verseEndIdx = targetBlock ? targetBlock.endGlobalIdx : targetWordIdx;
 
+      clearSilenceTimer();
+      isPausedForCorrectionRef.current = true;
+      teardownRecognitionHardware();
+      setIsListening(false);
+
+      // Flag active word with sharp red outline while Sheikh guides
       setWordStates((prev) => {
         const next = [...prev];
         next[targetWordIdx] = 'mistake';
@@ -397,21 +426,16 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
 
       setMistakeInfo({
         globalWordIndex: targetWordIdx,
+        ayahNumberInSurah: targetWord.ayahNumberInSurah,
+        verseStartIdx,
+        verseEndIdx,
         expectedArabic: targetWord.rawWord,
-        spokenWord: '',
-        transliterationHint: targetWord.transliterationHint,
         reason,
       });
 
       setActiveCorrectionWordIdx(targetWordIdx);
       scrollWordIntoView(targetWordIdx);
 
-      // Temporarily pause mic while Sheikh voice guides
-      isPausedForCorrectionRef.current = true;
-      teardownRecognitionHardware();
-      setIsListening(false);
-
-      // Play Sheikh recitation for the current Ayah
       const audioUrls = getAyahAudioUrls(
         reciterIdRef.current,
         voiceSurahNumRef.current,
@@ -419,27 +443,47 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
         targetWord.globalAyahNumber
       );
 
-      const finishCorrectionAndReactivate = () => {
+      // Automatic reset of the current verse line block & reactivation without manual taps
+      const finishCorrectionAndResetVerseBlock = () => {
         stopAudioPronunciation();
         if (!isMountedRef.current) return;
+
+        // Wipe temporary tracking state for the entire current verse line block
+        setWordStates((prev) => {
+          const next = [...prev];
+          for (let i = verseStartIdx; i <= verseEndIdx && i < next.length; i++) {
+            next[i] = 'pending';
+          }
+          return next;
+        });
+
+        // Lock cursor strictly back to the very beginning of that verse line block
+        cursorIndexRef.current = verseStartIdx;
+        setCursorIndex(verseStartIdx);
+        consumedTokensPerResultRef.current.clear();
+        setMistakeInfo(null);
+        setActiveCorrectionWordIdx(null);
+        scrollWordIntoView(verseStartIdx);
+
         isPausedForCorrectionRef.current = false;
 
-        // The moment the Sheikh finishes guiding, instantly reactivate continuous mic automatically!
-        if (userWantsMicRef.current && cursorIndexRef.current < continuousWordsRef.current.length) {
-          startListeningInstance();
+        // Immediately reactivate continuous ar-SA mic automatically
+        if (userWantsMicRef.current && verseStartIdx < continuousWordsRef.current.length) {
+          startListeningInstanceRef.current();
         }
       };
 
       if (!isOnline || audioUrls.length === 0) {
-        // Offline: show visual hint for 3 seconds then resume
-        window.setTimeout(finishCorrectionAndReactivate, 3200);
+        clearFallbackTimer();
+        fallbackTimerRef.current = window.setTimeout(finishCorrectionAndResetVerseBlock, 3000);
         return;
       }
 
-      let urlIndex = 0;
       const tryPlayback = (idx: number) => {
+        if (!isMountedRef.current) return;
         if (idx >= audioUrls.length) {
-          finishCorrectionAndReactivate();
+          clearFallbackTimer();
+          fallbackTimerRef.current = window.setTimeout(finishCorrectionAndResetVerseBlock, 2600);
           return;
         }
 
@@ -448,7 +492,7 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
         setAudioPlaying(true);
 
         audio.onended = () => {
-          finishCorrectionAndReactivate();
+          finishCorrectionAndResetVerseBlock();
         };
 
         audio.onerror = () => {
@@ -462,10 +506,17 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
 
       tryPlayback(0);
     },
-    [isOnline, scrollWordIntoView, stopAudioPronunciation, teardownRecognitionHardware]
+    [
+      clearFallbackTimer,
+      clearSilenceTimer,
+      isOnline,
+      scrollWordIntoView,
+      stopAudioPronunciation,
+      teardownRecognitionHardware,
+    ]
   );
 
-  // 5-Second Silence Timer Scheduler
+  // 5-Second Continuous Hesitation Timer Scheduler
   const scheduleSilenceBuffer = useCallback(() => {
     clearSilenceTimer();
     if (
@@ -487,13 +538,11 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
       ) {
         return;
       }
-
-      // 5 seconds of silence elapsed at current cursor: trigger Sheikh guidance
       triggerSheikhCorrection(cursorIndexRef.current, 'hesitation');
     }, QUIET_CORRECTION_DELAY_MS);
   }, [clearSilenceTimer, triggerSheikhCorrection]);
 
-  // Mark words correct as user recites through the continuous canvas
+  // Unlock single spoken word chronologically & enforce full verse-block completion before saving progress
   const handleWordMatchSuccess = useCallback(
     (matchedIndex: number) => {
       setWordStates((prev) => {
@@ -509,7 +558,6 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
       setActiveCorrectionWordIdx(null);
       scrollWordIntoView(nextCursor);
 
-      // Check if an Ayah was completed
       const words = continuousWordsRef.current;
       const currentWord = words[matchedIndex];
       if (currentWord && currentWord.isLastWordOfAyah) {
@@ -534,10 +582,11 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
     [onUpdateSurahHifz, scrollWordIntoView, stopListening]
   );
 
-  // Continuous Arabic Audio Tokenization Engine
+  // Continuous Arabic Audio Tokenization Engine (ar-SA)
   const startListeningInstance = useCallback(() => {
     const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      (window as unknown as Record<string, any>).SpeechRecognition ||
+      (window as unknown as Record<string, any>).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
       setSpeechError(
@@ -551,7 +600,6 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
 
     try {
       const recognition: SpeechRecognitionLike = new SpeechRecognition();
-      // Enforce Non-Stop Listening
       recognition.continuous = true;
       recognition.interimResults = true;
       recognition.lang = 'ar-SA';
@@ -560,73 +608,99 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
       userWantsMicRef.current = true;
       isPausedForCorrectionRef.current = false;
 
-      // Start 5-second pause buffer
       scheduleSilenceBuffer();
 
       recognition.onresult = (event: SpeechRecognitionEventLike) => {
-        // Reset 5s silence buffer on any acoustic input
-        scheduleSilenceBuffer();
+        if (isPausedForCorrectionRef.current) return;
 
-        let fullTranscript = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          fullTranscript += ' ' + event.results[i][0].transcript;
-        }
-
-        const spokenTokens = fullTranscript.trim().split(/\s+/).filter(Boolean);
-        if (spokenTokens.length === 0) return;
-
-        setLastHeardText(spokenTokens.slice(-3).join(' '));
-
-        let cur = cursorIndexRef.current;
         const allWords = continuousWordsRef.current;
 
-        // Token matching array loop: cross-check phonetics smoothly against continuous layout
-        for (const token of spokenTokens) {
-          if (cur >= allWords.length) break;
+        for (let r = event.resultIndex; r < event.results.length; r++) {
+          const result = event.results[r];
+          const isFinal = Boolean(result?.isFinal);
+          const transcript = result?.[0]?.transcript || '';
+          const tokens = transcript.trim().split(/\s+/).filter(Boolean);
+          const startTokIdx = consumedTokensPerResultRef.current.get(r) || 0;
 
-          // 1. Exact or phonetic fuzzy match on current expected word
-          if (wordsMatch(token, allWords[cur].rawWord)) {
-            handleWordMatchSuccess(cur);
-            cur++;
-            continue;
-          }
+          let t = startTokIdx;
+          while (t < tokens.length) {
+            if (isPausedForCorrectionRef.current) return;
+            const cur = cursorIndexRef.current;
+            if (cur >= allWords.length) break;
 
-          // 2. Lookahead (+1 or +2) if speaker skipped ahead
-          let foundAhead = false;
-          for (let lookahead = 1; lookahead <= 2 && cur + lookahead < allWords.length; lookahead++) {
-            if (wordsMatch(token, allWords[cur + lookahead].rawWord)) {
-              for (let k = cur; k < cur + lookahead; k++) {
-                setWordStates((prev) => {
-                  const next = [...prev];
-                  next[k] = 'mistake';
-                  return next;
-                });
-              }
-              handleWordMatchSuccess(cur + lookahead);
-              cur = cur + lookahead + 1;
-              foundAhead = true;
+            const expectedItem = allWords[cur];
+            const token = tokens[t];
+
+            if (!normalizeArabicWord(token)) {
+              t += 1;
+              consumedTokensPerResultRef.current.set(r, t);
+              continue;
+            }
+
+            // 1. Exact or phonetic match on expected sequential word -> manifest immediately
+            if (wordsMatch(token, expectedItem.rawWord)) {
+              t += 1;
+              consumedTokensPerResultRef.current.set(r, t);
+              handleWordMatchSuccess(cur);
+              scheduleSilenceBuffer();
+              continue;
+            }
+
+            // 2. Compound ASR split check (e.g. two tokens forming one Uthmani word)
+            if (t + 1 < tokens.length && wordsMatch(`${token}${tokens[t + 1]}`, expectedItem.rawWord)) {
+              t += 2;
+              consumedTokensPerResultRef.current.set(r, t);
+              handleWordMatchSuccess(cur);
+              scheduleSilenceBuffer();
+              continue;
+            }
+
+            // 3. Interim trailing token still being articulated: wait for stability before judging
+            if (!isFinal && t === tokens.length - 1) {
               break;
             }
-          }
-          if (foundAhead) continue;
 
-          // If mismatched, keep mic stream open continuously! Never interrupt.
+            // 4. Ignore harmless immediate ASR duplicate echo of the just-matched previous word
+            if (
+              cur > 0 &&
+              !expectedItem.isFirstWordOfAyah &&
+              wordsMatch(token, allWords[cur - 1].rawWord)
+            ) {
+              t += 1;
+              consumedTokensPerResultRef.current.set(r, t);
+              scheduleSilenceBuffer();
+              continue;
+            }
+
+            // 5. Check if speaker skipped ahead or crossed an Ayah boundary
+            let skippedAhead = false;
+            for (let lookahead = 1; lookahead <= 8 && cur + lookahead < allWords.length; lookahead++) {
+              if (wordsMatch(token, allWords[cur + lookahead].rawWord)) {
+                skippedAhead = true;
+                break;
+              }
+            }
+
+            t += 1;
+            consumedTokensPerResultRef.current.set(r, t);
+            triggerSheikhCorrection(cur, skippedAhead ? 'skipped' : 'wrong');
+            return;
+          }
         }
       };
 
       recognition.onerror = (ev) => {
-        if (ev.error === 'no-speech') {
-          // Normal ambient pause: keep listening
+        if (ev.error === 'no-speech' || ev.error === 'aborted') {
           return;
         }
-        if (ev.error === 'not-allowed') {
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
           setSpeechError('Microphone access was denied. Please grant permission in your browser.');
           stopListening();
         }
       };
 
-      // Auto-restart stream if browser cycles connection while user is actively reciting
       recognition.onend = () => {
+        consumedTokensPerResultRef.current.clear();
         if (
           userWantsMicRef.current &&
           !isPausedForCorrectionRef.current &&
@@ -646,11 +720,19 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
       recognition.start();
       setIsListening(true);
       void trackFeatureUsage('hifz_continuous_recite_started', 'hifz');
-    } catch (e) {
+    } catch {
       setSpeechError('Unable to start continuous microphone. Please verify mic permissions.');
       stopListening();
     }
-  }, [handleWordMatchSuccess, scheduleSilenceBuffer, stopListening, teardownRecognitionHardware]);
+  }, [
+    handleWordMatchSuccess,
+    scheduleSilenceBuffer,
+    stopListening,
+    teardownRecognitionHardware,
+    triggerSheikhCorrection,
+  ]);
+
+  startListeningInstanceRef.current = startListeningInstance;
 
   const toggleContinuousMic = () => {
     if (isListening || audioPlaying) {
@@ -660,14 +742,14 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
     }
   };
 
-  // Unified Floating Capsule Play/Pause Toggle for Continuous Hifz Audio Stream
+  // Floating Capsule Play/Pause Toggle for active Ayah audio preview
   const toggleCapsuleAudio = useCallback(() => {
     if (audioPlaying) {
       stopAudioPronunciation();
       if (userWantsMicRef.current && isPausedForCorrectionRef.current) {
         isPausedForCorrectionRef.current = false;
         if (cursorIndexRef.current < continuousWordsRef.current.length) {
-          startListeningInstance();
+          startListeningInstanceRef.current();
         }
       }
       return;
@@ -693,15 +775,14 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
       setIsListening(false);
     }
 
-    setActiveCorrectionWordIdx(safeIdx);
     scrollWordIntoView(safeIdx);
 
     const tryPlayback = (idx: number) => {
       if (idx >= audioUrls.length) {
         stopAudioPronunciation();
-        if (wasMicActive && isMountedRef.current) {
+        if (wasMicActive && isMountedRef.current && userWantsMicRef.current) {
           isPausedForCorrectionRef.current = false;
-          startListeningInstance();
+          startListeningInstanceRef.current();
         }
         return;
       }
@@ -714,7 +795,7 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
         stopAudioPronunciation();
         if (wasMicActive && isMountedRef.current && userWantsMicRef.current) {
           isPausedForCorrectionRef.current = false;
-          startListeningInstance();
+          startListeningInstanceRef.current();
         }
       };
 
@@ -733,7 +814,6 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
     clearSilenceTimer,
     isOnline,
     scrollWordIntoView,
-    startListeningInstance,
     stopAudioPronunciation,
     teardownRecognitionHardware,
   ]);
@@ -743,32 +823,11 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
     setWordStates(Array.from({ length: continuousWords.length }, () => 'pending'));
     setCursorIndex(0);
     cursorIndexRef.current = 0;
-    setPeekingIndices({});
+    consumedTokensPerResultRef.current.clear();
     setMistakeInfo(null);
     setActiveCorrectionWordIdx(null);
-    setLastHeardText('');
     setShowCelebration(false);
     scrollWordIntoView(0);
-  };
-
-  const handleRevealAllWords = () => {
-    setHideWordsMode(false);
-    setWordStates(Array.from({ length: continuousWords.length }, () => 'correct'));
-  };
-
-  const handleHideAllWords = () => {
-    setHideWordsMode(true);
-    setWordStates(Array.from({ length: continuousWords.length }, () => 'pending'));
-    setCursorIndex(0);
-    cursorIndexRef.current = 0;
-  };
-
-  const handleWordClick = (index: number) => {
-    // Reveal word on tap for quick peek
-    setPeekingIndices((prev) => ({ ...prev, [index]: !prev[index] }));
-    setCursorIndex(index);
-    cursorIndexRef.current = index;
-    scrollWordIntoView(index);
   };
 
   const completedWordsCount = wordStates.filter((s) => s === 'correct').length;
@@ -801,6 +860,14 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
     });
   }, [hifzProgress, progressFilter, surahSearch, surahs]);
 
+  const activeBlock = useMemo(() => {
+    if (verseBlocks.length === 0) return null;
+    const safeIdx = Math.min(cursorIndex, Math.max(0, continuousWords.length - 1));
+    const currentItem = continuousWords[safeIdx];
+    if (!currentItem) return verseBlocks[verseBlocks.length - 1];
+    return verseBlocks.find((b) => b.ayahIndex === currentItem.ayahIndex) || verseBlocks[0];
+  }, [continuousWords, cursorIndex, verseBlocks]);
+
   return (
     <div className="space-y-6 pb-20">
       {/* Top Header & Mode Switcher */}
@@ -808,14 +875,14 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
         <div>
           <h2 className="font-display text-2xl font-bold text-[#092A1B] dark:text-[#FAF6EB] flex items-center gap-2.5">
             <Sparkles className="w-6 h-6 text-[#D4AF37]" />
-            <span>Continuous Hifz Canvas</span>
+            <span>Listen &amp; Reveal Hifz Engine</span>
           </h2>
           <p className="text-xs text-[#365645] dark:text-[#CEC5AD] mt-1">
-            Fluid vertical Mus&apos;haf page with non-stop Arabic microphone &amp; gold unblurring
+            Words stay veiled behind dark frosted glass until accurately recited in Arabic (ar-SA)
           </p>
         </div>
 
-        {/* Tab Buttons: Voice Recitation | Hifz Progress */}
+        {/* Tab Buttons: Listen & Reveal | Memorization Overview */}
         <div className="inline-flex rounded-xl p-1 bg-[#F2EDE0] dark:bg-[#09090B] border border-[#B0891E]/25 dark:border-[#D4AF37]/30 self-start sm:self-auto">
           <button
             type="button"
@@ -826,7 +893,7 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
                 : 'text-[#365645] dark:text-[#CEC5AD] hover:text-[#092A1B] dark:hover:text-[#FAF6EB]'
             }`}
           >
-            Continuous Recitation
+            Listen &amp; Reveal
           </button>
           <button
             type="button"
@@ -844,7 +911,7 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
 
       {activeTab === 'voice' ? (
         <div className="space-y-6">
-          {/* Controls Bar: Surah Picker & Reveal / Hide Toggle */}
+          {/* Controls Bar: Surah Picker, Reciter Voice & Reset */}
           <div className="rounded-2xl border border-[#B0891E]/20 dark:border-[#D4AF37]/25 bg-white dark:bg-[#141417] p-4 sm:p-5 shadow-sm space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
               <div className="sm:col-span-5">
@@ -861,16 +928,15 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
                 >
                   {surahs.map((s) => (
                     <option key={s.number} value={s.number}>
-                      {s.number}. {s.englishName} ({s.name}) — {s.numberOfAyahs} Ayahs
+                      {s.number}. {s.englishName} ({s.numberOfAyahs} Ayahs)
                     </option>
                   ))}
                 </select>
               </div>
 
-              {/* Hifz Voice-Correction Reciter Panel */}
-              <div className="sm:col-span-4">
+              <div className="sm:col-span-5">
                 <label className="block text-xs font-semibold text-[#365645] dark:text-[#CEC5AD] mb-1.5">
-                  Voice Correction Reciter (5s Pause)
+                  Correction Sheikh Voice (Auto-Play on Error / 5s Pause)
                 </label>
                 <select
                   aria-label="Hifz Voice Correction Reciter"
@@ -891,26 +957,12 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
                 </select>
               </div>
 
-              {/* Masking Toggle & Reset */}
-              <div className="sm:col-span-3 flex items-center justify-end gap-2 pt-2 sm:pt-0">
-                <button
-                  type="button"
-                  onClick={() => (hideWordsMode ? handleRevealAllWords() : handleHideAllWords())}
-                  className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    hideWordsMode
-                      ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#B0891E] dark:text-[#F3E5AB]'
-                      : 'border-[#B0891E]/25 dark:border-[#D4AF37]/25 bg-[#FAF8F5] dark:bg-[#09090B] text-[#365645] dark:text-[#CEC5AD]'
-                  }`}
-                >
-                  {hideWordsMode ? <EyeOff className="w-4 h-4 text-[#D4AF37]" /> : <Eye className="w-4 h-4" />}
-                  <span>{hideWordsMode ? 'Masked' : 'Revealed'}</span>
-                </button>
-
+              <div className="sm:col-span-2 flex items-center justify-end">
                 <button
                   type="button"
                   onClick={handleResetContinuousSurah}
-                  title="Reset Surah Page"
-                  className="min-h-[44px] px-3 rounded-xl border border-[#B0891E]/25 dark:border-[#D4AF37]/25 bg-[#FAF8F5] dark:bg-[#09090B] text-xs font-bold text-[#365645] dark:text-[#CEC5AD] hover:border-[#D4AF37] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  title="Reset Surah Recitation"
+                  className="w-full sm:w-auto min-h-[44px] px-4 rounded-xl border border-[#B0891E]/25 dark:border-[#D4AF37]/25 bg-[#FAF8F5] dark:bg-[#09090B] text-xs font-bold text-[#365645] dark:text-[#CEC5AD] hover:border-[#D4AF37] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                 >
                   <RotateCcw className="w-4 h-4" />
                   <span>Reset</span>
@@ -922,7 +974,8 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
             <div className="pt-2 border-t border-[#B0891E]/15 dark:border-[#D4AF37]/15 space-y-1.5">
               <div className="flex items-center justify-between text-xs font-semibold text-[#365645] dark:text-[#CEC5AD]">
                 <span>
-                  Surah Progress: {completedWordsCount} / {totalWordsCount} Words Unblurred
+                  Spoken Resolution: {completedWordsCount} / {totalWordsCount} Words Revealed
+                  {activeBlock ? ` · Active Verse Block: Ayah ${activeBlock.ayahNumberInSurah}` : ''}
                 </span>
                 <span className="tabular-nums font-bold text-[#B0891E] dark:text-[#F3E5AB]">
                   {progressPercent}%
@@ -947,32 +1000,26 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
                 Masha&apos;Allah! Surah {surahDetail?.surah.englishName} Completed
               </h3>
               <p className="text-xs text-[#365645] dark:text-[#CEC5AD] max-w-md mx-auto">
-                You have recited every verse accurately. Your memorization record has been saved and updated.
+                Every verse block was spoken accurately in order. Your memorization progress has been recorded.
               </p>
               <button
                 type="button"
                 onClick={() => setShowCelebration(false)}
                 className="min-h-[38px] px-5 rounded-xl bg-[#D4AF37] text-[#09090B] text-xs font-bold hover:brightness-105 cursor-pointer"
               >
-                Continue Practice
+                Continue
               </button>
             </div>
           )}
 
-          {/* 1. Continuous Vertical Reading Flow Canvas (No Single Cards) */}
-          <div className="relative rounded-3xl border border-[#D4AF37]/35 bg-white/70 dark:bg-[#121216]/85 backdrop-blur-xl p-6 sm:p-10 md:p-12 shadow-2xl space-y-8 min-h-[520px]">
-            {/* Ambient Gold Radial Atmosphere */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -top-28 left-1/2 -translate-x-1/2 w-96 h-56 rounded-full bg-[#D4AF37]/10 blur-3xl overflow-hidden"
-            />
-
-            {/* Floating Audio + Microphone Capsule pinned cleanly to upper corner of reading lane */}
-            <div className="sticky top-[56px] lg:top-4 z-30 flex justify-end pointer-events-none -mt-2 -mr-1 sm:-mr-3">
+          {/* Frosted-Glass Listen & Reveal Reading Canvas */}
+          <div className="relative rounded-3xl border border-[#D4AF37]/35 bg-[#09090C] text-[#FAF6EB] p-5 sm:p-8 md:p-10 shadow-2xl space-y-6 min-h-[520px]">
+            {/* Floating Audio + Microphone Capsule */}
+            <div className="sticky top-[56px] lg:top-4 z-30 flex justify-end pointer-events-none -mt-1 -mr-1">
               <div
                 role="region"
                 aria-label="Hifz Audio and Microphone Controls"
-                className="pointer-events-auto inline-flex items-center gap-1.5 px-2 py-1.5 rounded-full backdrop-blur-md bg-zinc-950/80 border border-[#D4AF37]/50 shadow-[0_6px_22px_rgba(0,0,0,0.45)]"
+                className="pointer-events-auto inline-flex items-center gap-1.5 px-2 py-1.5 rounded-full backdrop-blur-md bg-zinc-950/85 border border-[#D4AF37]/50 shadow-[0_6px_22px_rgba(0,0,0,0.45)]"
               >
                 <button
                   type="button"
@@ -1022,155 +1069,217 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
               </div>
             </div>
 
-            {/* Surah Header Block */}
-            <div className="relative text-center space-y-2 border-b border-[#B0891E]/15 dark:border-[#D4AF37]/15 pb-6">
-              <span className="text-[11px] font-bold uppercase tracking-widest text-[#B0891E] dark:text-[#D4AF37]">
-                {surahDetail?.surah.revelationType} · Surah {voiceSurahNum} · {surahDetail?.surah.numberOfAyahs} Ayahs
+            {/* Surah Header Block (Zero Arabic Ghost Words Before Recitation) */}
+            <div className="relative text-center space-y-1.5 border-b border-[#D4AF37]/20 pb-5">
+              <span className="text-[11px] font-bold uppercase tracking-widest text-[#D4AF37]">
+                {surahDetail?.surah.revelationType} · Surah {voiceSurahNum} ·{' '}
+                {surahDetail?.surah.numberOfAyahs} Ayahs
               </span>
-              <h3 className="font-display text-2xl sm:text-3xl font-bold text-[#092A1B] dark:text-[#FAF6EB]">
+              <h3 className="font-display text-2xl sm:text-3xl font-bold text-[#FAF6EB]">
                 {surahDetail?.surah.englishName}
               </h3>
-              <p className="text-xs text-[#365645] dark:text-[#CEC5AD]">
-                {surahDetail?.surah.englishNameTranslation}
-              </p>
-
-              {/* Bismillah Banner (Omitted on Surah 1 & 9) */}
-              {voiceSurahNum !== 1 && voiceSurahNum !== 9 && (
-                <div className="pt-4">
-                  <p
-                    dir="rtl"
-                    className="font-arabic-quran text-2xl sm:text-3xl text-[#B0891E] dark:text-[#F3E5AB]"
-                  >
-                    بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ
-                  </p>
-                </div>
-              )}
+              <p className="text-xs text-[#CEC5AD]">{surahDetail?.surah.englishNameTranslation}</p>
             </div>
 
-            {/* Continuous Vertical Arabic Flow Layout */}
-            {detailLoading ? (
-              <div className="py-20 text-center space-y-3">
-                <RefreshCw className="w-7 h-7 text-[#D4AF37] animate-spin mx-auto" />
-                <p className="text-xs text-[#365645] dark:text-[#CEC5AD]">
-                  Preparing fluid Mus&apos;haf page...
-                </p>
-              </div>
-            ) : continuousWords.length === 0 ? (
-              <div className="py-20 text-center text-sm text-[#365645] dark:text-[#CEC5AD]">
-                Unable to load Surah words right now.
-              </div>
-            ) : (
-              <div className="relative py-4 px-2 sm:px-6">
-                <div
-                  dir="rtl"
-                  className="w-full text-center font-arabic-quran text-2xl sm:text-3xl md:text-4xl leading-[2.6] sm:leading-[3] tracking-wide"
-                >
-                  {continuousWords.map((item, idx) => {
-                    const st = wordStates[idx] || 'pending';
-                    const isCurrentCursor = idx === cursorIndex;
-                    const isPeeking = Boolean(peekingIndices[idx]);
-                    const isMasked = hideWordsMode && st === 'pending' && !isPeeking;
-                    const isSheikhGuidingThis = activeCorrectionWordIdx === idx && audioPlaying;
-
-                    return (
-                      <React.Fragment key={idx}>
-                        <span
-                          ref={(node) => {
-                            if (node) wordRefs.current.set(idx, node);
-                            else wordRefs.current.delete(idx);
-                          }}
-                          onClick={() => handleWordClick(idx)}
-                          title={`Ayah ${item.ayahNumberInSurah} · Tap to peek`}
-                          className={`relative inline-block mx-1 sm:mx-1.5 transition-all duration-300 cursor-pointer select-none ${
-                            st === 'correct'
-                              ? 'text-[#D4AF37] dark:text-[#F3E5AB] drop-shadow-[0_0_14px_rgba(212,175,55,0.7)] font-bold scale-[1.03]'
-                              : st === 'mistake'
-                                ? 'text-rose-500 dark:text-rose-400 underline decoration-rose-500/80 decoration-2 font-semibold'
-                                : isMasked
-                                  ? 'blur-[7px] opacity-25 hover:opacity-75 transition-all duration-300'
-                                  : 'text-[#092A1B] dark:text-[#FAF6EB]'
-                          } ${
-                            isCurrentCursor && isListening
-                              ? 'ring-2 ring-[#D4AF37] ring-offset-2 ring-offset-transparent rounded px-1 animate-pulse'
-                              : isSheikhGuidingThis
-                                ? 'ring-2 ring-[#F3E5AB] bg-[#D4AF37]/25 rounded px-1'
-                                : ''
-                          }`}
-                        >
-                          {item.rawWord}
-                        </span>
-
-                        {/* Ornate Gold Ayah End Marker */}
-                        {item.isLastWordOfAyah && (
-                          <span className="inline-flex items-center justify-center align-middle mx-1.5 sm:mx-2 text-[#B0891E] dark:text-[#D4AF37] font-sans text-[0.68em] select-none">
-                            <span className="px-2 py-0.5 rounded-full border border-[#D4AF37]/60 bg-[#D4AF37]/15 text-xs font-bold tabular-nums shadow-xs">
-                              {toArabicIndic(item.ayahNumberInSurah)}
-                            </span>
-                          </span>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
+            {/* Automated Sheikh Guidance Banner (Zero Manual Dismissal Needed) */}
+            {mistakeInfo && (
+              <div
+                role="status"
+                aria-live="assertive"
+                className="rounded-2xl border-2 border-rose-500/80 bg-rose-950/50 p-4 space-y-2 max-w-xl mx-auto animate-fade-in"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-rose-200 flex items-center gap-2">
+                    <Volume2 className="w-4 h-4 text-rose-400 animate-pulse shrink-0" />
+                    <span>
+                      {mistakeInfo.reason === 'hesitation'
+                        ? '5s Hesitation Detected'
+                        : mistakeInfo.reason === 'skipped'
+                          ? 'Skipped Word / Ayah Boundary'
+                          : 'Recitation Mismatch'}{' '}
+                      — {reciterMeta.shortLabel} Guiding Ayah {mistakeInfo.ayahNumberInSurah}
+                    </span>
+                  </span>
+                  <span className="text-[11px] font-semibold text-rose-300 shrink-0">
+                    Auto-Reset Active
+                  </span>
                 </div>
+                <p className="text-[11px] text-rose-200/85">
+                  Listen to the correction. Once {reciterMeta.shortLabel} finishes, Ayah{' '}
+                  {mistakeInfo.ayahNumberInSurah} will reset automatically for you to repeat from its first word.
+                </p>
               </div>
             )}
 
-            {/* Sheikh Guidance Visual Callout (5s silence or hesitation) */}
-            {mistakeInfo && (
-              <div className="rounded-2xl border border-[#D4AF37]/50 bg-[#D4AF37]/10 p-4 space-y-2 max-w-xl mx-auto animate-fade-in">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-[#B0891E] dark:text-[#F3E5AB] flex items-center gap-1.5">
-                    <Volume2 className="w-4 h-4 text-[#D4AF37]" />
-                    <span>
-                      {audioPlaying
-                        ? `${reciterMeta.shortLabel} Guiding Pronunciation...`
-                        : mistakeInfo.reason === 'hesitation'
-                          ? '5s Quiet Pause — Sheikh Guided Word'
-                          : 'Word Assistance'}
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMistakeInfo(null);
-                      setActiveCorrectionWordIdx(null);
-                    }}
-                    className="text-xs font-semibold text-[#B0891E] dark:text-[#F3E5AB] underline cursor-pointer"
-                  >
-                    Dismiss
-                  </button>
-                </div>
+            {/* Verse Line Blocks behind Uniform Dark Frosted-Glass Blur Layer */}
+            {detailLoading ? (
+              <div className="py-20 text-center space-y-3">
+                <RefreshCw className="w-7 h-7 text-[#D4AF37] animate-spin mx-auto" />
+                <p className="text-xs text-[#CEC5AD]">Preparing frosted recitation canvas...</p>
+              </div>
+            ) : verseBlocks.length === 0 ? (
+              <div className="py-20 text-center text-sm text-[#CEC5AD]">
+                Unable to load Surah words right now.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {verseBlocks.map((block) => {
+                  const isBlockComplete = block.words.every(
+                    (w) => wordStates[w.globalIndex] === 'correct'
+                  );
+                  const isBlockUntouched = block.words.every(
+                    (w) => (wordStates[w.globalIndex] || 'pending') === 'pending'
+                  );
+                  const isBlockActive =
+                    cursorIndex >= block.startGlobalIdx && cursorIndex <= block.endGlobalIdx;
 
-                <div className="flex items-center justify-between gap-4">
-                  <p
-                    dir="rtl"
-                    className="font-arabic-quran text-2xl sm:text-3xl text-[#092A1B] dark:text-[#FAF6EB]"
-                  >
-                    {mistakeInfo.expectedArabic}
-                  </p>
-                  {mistakeInfo.transliterationHint && (
-                    <span className="text-xs italic text-[#365645] dark:text-[#CEC5AD]">
-                      &ldquo;{mistakeInfo.transliterationHint}&rdquo;
-                    </span>
-                  )}
-                </div>
+                  return (
+                    <div
+                      key={block.ayahIndex}
+                      className={`relative rounded-2xl border p-4 sm:p-6 transition-colors overflow-hidden ${
+                        isBlockComplete
+                          ? 'border-[#D4AF37]/50 bg-[#141418]'
+                          : isBlockActive
+                            ? 'border-[#D4AF37]/45 bg-[#0E0E13]'
+                            : 'border-white/10 bg-[#0B0B0F]'
+                      }`}
+                    >
+                      {/* Verse Line Block Status Row */}
+                      <div className="flex items-center justify-between gap-2 mb-3 text-[11px]">
+                        <span className="font-semibold text-[#D4AF37] tabular-nums">
+                          Ayah {block.ayahNumberInSurah}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[#CEC5AD]">
+                          {isBlockComplete ? (
+                            <>
+                              <CheckCircle2 className="w-3.5 h-3.5 text-[#D4AF37]" />
+                              <span className="text-[#F3E5AB] font-semibold">100% Verified</span>
+                            </>
+                          ) : isBlockActive ? (
+                            <span className="text-[#F3E5AB] font-semibold">
+                              {isListening ? 'Listening — Speak From Start' : 'Active Verse Block'}
+                            </span>
+                          ) : (
+                            <>
+                              <Lock className="w-3 h-3 opacity-70" />
+                              <span>Veiled Until Spoken</span>
+                            </>
+                          )}
+                        </span>
+                      </div>
+
+                      {/* Arabic Verse Line Tokens */}
+                      <div
+                        dir="rtl"
+                        className="relative w-full text-right font-arabic-quran text-2xl sm:text-3xl md:text-4xl leading-[2.4] tracking-wide flex flex-wrap items-center justify-start gap-x-2.5 gap-y-3"
+                      >
+                        {block.words.map((item) => {
+                          const idx = item.globalIndex;
+                          const st = wordStates[idx] || 'pending';
+                          const isCurrentCursor = idx === cursorIndex;
+                          const isFlaggedMistake =
+                            st === 'mistake' || activeCorrectionWordIdx === idx;
+
+                          // Spoken word: crisp luminous Arabic glyph
+                          if (st === 'correct') {
+                            return (
+                              <span
+                                key={idx}
+                                ref={(node) => {
+                                  if (node) wordRefs.current.set(idx, node);
+                                  else wordRefs.current.delete(idx);
+                                }}
+                                className="inline-block px-1.5 py-0.5 text-[#F3E5AB] drop-shadow-[0_0_10px_rgba(212,175,55,0.45)] transition-opacity duration-200"
+                              >
+                                {item.rawWord}
+                              </span>
+                            );
+                          }
+
+                          // Flagged Error / Hesitation / Skipped word: Sharp Red Outline while Sheikh guides
+                          if (isFlaggedMistake) {
+                            return (
+                              <span
+                                key={idx}
+                                ref={(node) => {
+                                  if (node) wordRefs.current.set(idx, node);
+                                  else wordRefs.current.delete(idx);
+                                }}
+                                className="inline-block px-2.5 py-0.5 rounded-xl border-2 border-rose-500 ring-2 ring-rose-500/80 bg-rose-950/85 text-rose-100 shadow-[0_0_18px_rgba(244,63,94,0.55)]"
+                              >
+                                {item.rawWord}
+                              </span>
+                            );
+                          }
+
+                          // Unspoken word: Completely invisible (opacity-0) under uniform dark frosted-glass blur (25px)
+                          // Zero text shape artifacts leak before recitation!
+                          return (
+                            <span
+                              key={idx}
+                              ref={(node) => {
+                                if (node) wordRefs.current.set(idx, node);
+                                else wordRefs.current.delete(idx);
+                              }}
+                              aria-hidden="true"
+                              style={{
+                                backdropFilter: 'blur(25px)',
+                                WebkitBackdropFilter: 'blur(25px)',
+                                backgroundColor: 'rgba(12, 12, 16, 0.92)',
+                              }}
+                              className={`relative inline-flex items-center justify-center rounded-xl px-2 py-0.5 select-none pointer-events-none border ${
+                                isCurrentCursor && isListening
+                                  ? 'border-[#D4AF37]/80 shadow-[0_0_14px_rgba(212,175,55,0.3)]'
+                                  : 'border-white/10'
+                              }`}
+                            >
+                              <span className="opacity-0 select-none pointer-events-none">
+                                {item.rawWord}
+                              </span>
+                            </span>
+                          );
+                        })}
+
+                        {/* Ornate Ayah Marker once block is verified */}
+                        {isBlockComplete && (
+                          <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full border border-[#D4AF37]/60 bg-[#D4AF37]/15 text-[#F3E5AB] font-sans text-xs font-bold tabular-nums">
+                            {toArabicIndic(block.ayahNumberInSurah)}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Uniform Full-Block Dark Frosted-Glass Blur Curtain for untouched verse blocks */}
+                      {isBlockUntouched && (
+                        <div
+                          aria-hidden="true"
+                          style={{
+                            backdropFilter: 'blur(25px)',
+                            WebkitBackdropFilter: 'blur(25px)',
+                            backgroundColor: 'rgba(9, 9, 13, 0.90)',
+                          }}
+                          className="absolute inset-0 top-10 rounded-b-2xl flex items-center justify-center px-4 pointer-events-none border-t border-white/5"
+                        >
+                          <span className="text-xs font-medium tracking-wide text-[#CEC5AD]/80">
+                            {isBlockActive && isListening
+                              ? `Recite Ayah ${block.ayahNumberInSurah} aloud to reveal words sequentially...`
+                              : `Hidden behind frosted glass — speak Ayah ${block.ayahNumberInSurah} to unlock`}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
 
             {speechError && (
-              <div className="rounded-xl border border-rose-400/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-800 dark:text-rose-200 text-center max-w-lg mx-auto">
+              <div className="rounded-xl border border-rose-400/40 bg-rose-500/15 px-4 py-2.5 text-xs text-rose-200 text-center max-w-lg mx-auto">
                 {speechError}
               </div>
             )}
 
-            {lastHeardText && (
-              <p dir="rtl" className="text-xs text-[#365645] dark:text-[#CEC5AD] text-center">
-                Heard: <span className="font-arabic-quran text-base text-[#B0891E] dark:text-[#F3E5AB]">{lastHeardText}</span>
-              </p>
-            )}
-
             {/* Persistent Large Golden Microphone Toggle Anchored at Bottom Center */}
-            <div className="pt-6 border-t border-[#B0891E]/15 dark:border-[#D4AF37]/15 flex flex-col items-center gap-3">
+            <div className="pt-6 border-t border-[#D4AF37]/20 flex flex-col items-center gap-3">
               <button
                 type="button"
                 onClick={toggleContinuousMic}
@@ -1199,15 +1308,15 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
               </button>
 
               <div className="text-center space-y-0.5">
-                <p className="text-xs font-bold text-[#092A1B] dark:text-[#FAF6EB]">
+                <p className="text-xs font-bold text-[#FAF6EB]">
                   {audioPlaying
-                    ? `${reciterMeta.shortLabel} is guiding you · Mic auto-resumes`
+                    ? `${reciterMeta.shortLabel} guiding correction · Verse auto-resets after audio`
                     : isListening
-                      ? 'Non-Stop Listening · 5s quiet triggers Sheikh correction'
-                      : 'Tap Golden Mic to Start Non-Stop Recitation'}
+                      ? 'Listening (ar-SA) · Mistakes, skips & 5s pauses auto-trigger Sheikh correction'
+                      : 'Tap Golden Mic to Begin Listen & Reveal'}
                 </p>
-                <p className="text-[11px] text-[#365645] dark:text-[#CEC5AD]">
-                  Words unblur word-for-word and line-for-line across the continuous page
+                <p className="text-[11px] text-[#CEC5AD]">
+                  Every word unlocks chronologically only after verified recitation
                 </p>
               </div>
             </div>
@@ -1216,7 +1325,6 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
       ) : (
         /* Progress Tab: Memorization Overview & Surahs Directory */
         <div className="space-y-6 animate-fade-in">
-          {/* Top Metrics Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="rounded-2xl border border-[#B0891E]/20 dark:border-[#D4AF37]/25 bg-white dark:bg-[#141417] p-5 shadow-sm flex items-center justify-between">
               <div>
@@ -1255,16 +1363,10 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
                   {totalQuranProgressPct}%
                 </p>
               </div>
-              <ProgressRing
-                value={totalQuranProgressPct}
-                max={100}
-                size={46}
-                strokeWidth={4}
-              />
+              <ProgressRing value={totalQuranProgressPct} max={100} size={46} strokeWidth={4} />
             </div>
           </div>
 
-          {/* Surahs Search & Filter */}
           <div className="rounded-2xl border border-[#B0891E]/20 dark:border-[#D4AF37]/25 bg-white dark:bg-[#141417] p-4 sm:p-5 shadow-sm space-y-4">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
               <div className="relative flex-1">
@@ -1278,7 +1380,6 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
                 />
               </div>
 
-              {/* Status Segmented Filter */}
               <div className="inline-flex rounded-xl p-1 bg-[#F2EDE0] dark:bg-[#09090B] border border-[#B0891E]/25 dark:border-[#D4AF37]/25 self-start sm:self-auto">
                 {(['all', 'memorized', 'memorizing', 'not_started'] as ProgressFilter[]).map((f) => (
                   <button
@@ -1297,11 +1398,9 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
               </div>
             </div>
 
-            {/* Surahs Directory List */}
             <div className="space-y-2.5 pt-2">
               {filteredSurahs.map((surah) => {
                 const prog = hifzProgress[surah.number];
-                const status = prog?.status || 'not_started';
                 const count = prog?.memorizedAyahs || 0;
                 const pct = Math.round((count / surah.numberOfAyahs) * 100);
 
