@@ -500,6 +500,12 @@ export function useAppStore() {
           theme: normalizeThemeChoice(idbStoredSettings.theme),
         }));
       }
+      if (Object.keys(habitsMap).length === 0) {
+        const idbHabits = await idbGet<Record<string, DailyHabitRecord>>('kv', STORAGE_KEYS.HABITS);
+        if (mounted && idbHabits && Object.keys(idbHabits).length > 0) {
+          setHabitsMap(idbHabits);
+        }
+      }
       if (Object.keys(hifzProgress).length === 0) {
         const idbHifz = await idbGet<Record<number, SurahHifzProgress>>('kv', STORAGE_KEYS.HIFZ_PROGRESS);
         if (mounted && idbHifz && Object.keys(idbHifz).length > 0) {
@@ -624,21 +630,29 @@ export function useAppStore() {
       surahName?: string,
       ayahNumber?: number,
       totalAyahsInSurah?: number,
-      juz?: number
+      juz?: number,
+      forceIncrement = false
     ) => {
       const key = getTodayKey();
       setHabitsMap((prev) => {
         const current = { ...emptyRecord(key), ...(prev[key] || {}) };
         const alreadyVerse = current.versesReadIds.includes(verseKey);
         const alreadyPage = page ? current.pagesReadIds.includes(page) : true;
-        if (alreadyVerse && alreadyPage) return prev;
+        if (!forceIncrement && alreadyVerse && alreadyPage) return prev;
 
-        const nextVerses = alreadyVerse
-          ? current.versesReadIds
-          : [...current.versesReadIds, verseKey];
+        const keyToPush =
+          alreadyVerse && forceIncrement
+            ? `hifz:${verseKey}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`
+            : verseKey;
+
+        const nextVerses =
+          !alreadyVerse || forceIncrement
+            ? [...current.versesReadIds, keyToPush]
+            : current.versesReadIds;
         const nextPages =
           page && !alreadyPage ? [...current.pagesReadIds, page] : current.pagesReadIds;
-        const nextLetters = alreadyVerse ? current.lettersCount : current.lettersCount + letterCount;
+        const nextLetters =
+          !alreadyVerse || forceIncrement ? current.lettersCount + letterCount : current.lettersCount;
 
         return {
           ...prev,

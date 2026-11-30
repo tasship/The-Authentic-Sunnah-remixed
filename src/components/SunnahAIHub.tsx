@@ -3,8 +3,11 @@ import {
   AlertCircle,
   BookOpenCheck,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   RotateCcw,
+  Scale,
   Send,
   ShieldCheck,
   Sparkles,
@@ -22,19 +25,52 @@ interface ExtendedChatMessage extends SunnahAIChatMessage {
   sourceQuestion?: string;
 }
 
+function splitLegacyAnswerIntoTwoStages(raw: string): {
+  stage1: string;
+  stage2Imams: string;
+} {
+  const section3Match = raw.match(/(?:^|\n)(###\s*3\.[\s\S]*?)(?=\n###\s*4\.|$)/);
+  if (!section3Match) {
+    return {
+      stage1: raw.trim(),
+      stage2Imams: '',
+    };
+  }
+
+  const stage2Raw = section3Match[1].trim();
+  const stage1Raw = raw
+    .replace(section3Match[0], '')
+    .replace(/\n###\s*4\.\s*/g, '\n### 3. ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  const stage2Normalized = stage2Raw.replace(
+    /^###\s*3\.\s*/m,
+    '### Views & Consensus of the 4 Imams\n'
+  );
+
+  return {
+    stage1: stage1Raw,
+    stage2Imams: stage2Normalized.replace(
+      /^### Views & Consensus of the 4 Imams\nViews of the Four Imams/i,
+      '### Views & Consensus of the 4 Imams'
+    ),
+  };
+}
+
 function renderFormattedInline(text: string): React.ReactNode[] {
   const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
-        <strong key={idx} className="font-semibold text-[#092A1B] dark:text-[#F3E5AB]">
+        <strong key={idx} className="font-semibold text-[#F3E5AB]">
           {part.slice(2, -2)}
         </strong>
       );
     }
     if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
       return (
-        <em key={idx} className="italic text-[#092A1B] dark:text-[#FAF6EB]">
+        <em key={idx} className="italic text-[#FAF6EB]/95">
           {part.slice(1, -1)}
         </em>
       );
@@ -43,7 +79,13 @@ function renderFormattedInline(text: string): React.ReactNode[] {
   });
 }
 
-function FormattedScholarlyResponse({ content }: { content: string }) {
+function FormattedScholarlyResponse({
+  content,
+  isStreaming,
+}: {
+  content: string;
+  isStreaming?: boolean;
+}) {
   const lines = content.split('\n');
   const blocks: React.ReactNode[] = [];
   let listItems: string[] = [];
@@ -51,11 +93,11 @@ function FormattedScholarlyResponse({ content }: { content: string }) {
   const flushList = (keyPrefix: string) => {
     if (listItems.length === 0) return;
     blocks.push(
-      <ul key={`${keyPrefix}-list`} className="space-y-1.5 pl-4 my-2">
+      <ul key={`${keyPrefix}-list`} className="space-y-2 pl-2 my-2.5">
         {listItems.map((item, idx) => (
           <li
             key={idx}
-            className="text-sm leading-relaxed text-[#365645] dark:text-[#CEC5AD] flex items-start gap-2"
+            className="text-[14.5px] leading-relaxed text-[#E5DEC9] flex items-start gap-2.5"
           >
             <span className="mt-2 w-1.5 h-1.5 rounded-full bg-[#D4AF37] shrink-0" />
             <span>{renderFormattedInline(item)}</span>
@@ -79,10 +121,10 @@ function FormattedScholarlyResponse({ content }: { content: string }) {
       blocks.push(
         <div
           key={`h-${index}`}
-          className="mt-4 first:mt-0 pt-3 first:pt-0 border-t first:border-t-0 border-[#B0891E]/20 dark:border-[#D4AF37]/20"
+          className="mt-5 first:mt-0 pt-3.5 first:pt-0 border-t first:border-t-0 border-[#D4AF37]/20"
         >
-          <h3 className="font-display text-sm sm:text-base font-bold text-[#B0891E] dark:text-[#F3E5AB] flex items-center gap-2">
-            <BookOpenCheck className="w-4 h-4 shrink-0" />
+          <h3 className="font-display text-[15px] sm:text-base font-bold text-[#F3E5AB] flex items-center gap-2">
+            <BookOpenCheck className="w-4 h-4 text-[#D4AF37] shrink-0" />
             <span>{headingText}</span>
           </h3>
         </div>
@@ -99,7 +141,7 @@ function FormattedScholarlyResponse({ content }: { content: string }) {
     blocks.push(
       <p
         key={`p-${index}`}
-        className="text-sm leading-relaxed text-[#18201C] dark:text-[#FAF6EB]/92 mt-2 first:mt-0"
+        className="text-[14.5px] sm:text-[15px] leading-[1.7] text-[#FAF6EB]/92 mt-2.5 first:mt-0"
       >
         {renderFormattedInline(line)}
       </p>
@@ -107,7 +149,18 @@ function FormattedScholarlyResponse({ content }: { content: string }) {
   });
 
   flushList('end');
-  return <div className="space-y-1">{blocks}</div>;
+
+  return (
+    <div className="space-y-1">
+      {blocks}
+      {isStreaming && (
+        <span
+          aria-hidden="true"
+          className="inline-block w-2 h-4 ml-1 align-middle bg-[#D4AF37] animate-pulse rounded-xs"
+        />
+      )}
+    </div>
+  );
 }
 
 export const SunnahAIHub: React.FC<SunnahAIHubProps> = ({ settings }) => {
@@ -117,6 +170,7 @@ export const SunnahAIHub: React.FC<SunnahAIHubProps> = ({ settings }) => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const scrollAnchorRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     scrollAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -125,6 +179,8 @@ export const SunnahAIHub: React.FC<SunnahAIHubProps> = ({ settings }) => {
   const handleStarterSelect = (starter: SunnahAIStarterItem) => {
     setErrorMsg(null);
     const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const { stage1, stage2Imams } = splitLegacyAnswerIntoTwoStages(starter.answer);
+
     const userMsg: ExtendedChatMessage = {
       id: `u-${Date.now()}`,
       role: 'user',
@@ -134,15 +190,21 @@ export const SunnahAIHub: React.FC<SunnahAIHubProps> = ({ settings }) => {
     const assistantMsg: ExtendedChatMessage = {
       id: `a-${Date.now() + 1}`,
       role: 'assistant',
-      content: starter.answer,
+      content: stage1,
       timestamp: now,
       isOfflineVerified: true,
+      isStreaming: false,
+      imamsContent: stage2Imams,
+      imamsExpanded: false,
+      imamsLoading: false,
+      sourceQuestion: starter.question,
     };
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
   };
 
   const streamSunnahAiResponse = async (
     historyForApi: { role: 'user' | 'model'; text: string }[],
+    mode: 'stage1' | 'stage2_imams',
     onChunk: (accumulatedText: string) => void
   ): Promise<string> => {
     let lastErr: Error | null = null;
@@ -157,6 +219,7 @@ export const SunnahAIHub: React.FC<SunnahAIHubProps> = ({ settings }) => {
           body: JSON.stringify({
             language: settings.translationDisplay,
             stream: true,
+            mode,
             messages: historyForApi,
           }),
         });
@@ -192,7 +255,7 @@ export const SunnahAIHub: React.FC<SunnahAIHubProps> = ({ settings }) => {
                 }
               } catch (parseErr) {
                 if (parseErr instanceof Error && parseErr.message !== 'Unexpected end of JSON input') {
-                  // ignore malformed partial frame
+                  // ignore malformed partial SSE chunk
                 }
               }
             }
@@ -219,21 +282,23 @@ export const SunnahAIHub: React.FC<SunnahAIHubProps> = ({ settings }) => {
         lastErr = e instanceof Error ? e : new Error('Network connection error.');
       }
       if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 400));
+        await new Promise((r) => setTimeout(r, 300));
       }
     }
     throw lastErr || new Error('Sunnah AI service temporarily busy.');
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = input.trim();
+  const sendPrompt = async (promptText: string) => {
+    const trimmed = promptText.trim();
     if (!trimmed || loading) return;
 
     setErrorMsg(null);
     setInput('');
-    const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
 
+    const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const nextUserMsg: ExtendedChatMessage = {
       id: `u-${Date.now()}`,
       role: 'user',
@@ -243,10 +308,22 @@ export const SunnahAIHub: React.FC<SunnahAIHubProps> = ({ settings }) => {
 
     const streamingMsgId = `a-${Date.now() + 1}`;
     const updatedHistory = [...messages, nextUserMsg];
-    setMessages(updatedHistory);
+    setMessages([
+      ...updatedHistory,
+      {
+        id: streamingMsgId,
+        role: 'assistant',
+        content: '',
+        timestamp: now,
+        isStreaming: true,
+        imamsExpanded: false,
+        imamsLoading: false,
+        sourceQuestion: trimmed,
+      },
+    ]);
     setLoading(true);
 
-    let insertedStreamCard = false;
+    let receivedAnyChunk = false;
 
     try {
       const apiMessages = updatedHistory.map((m) => ({
@@ -254,41 +331,153 @@ export const SunnahAIHub: React.FC<SunnahAIHubProps> = ({ settings }) => {
         text: m.content,
       }));
 
-      await streamSunnahAiResponse(apiMessages, (accumulated) => {
-        if (!insertedStreamCard) {
-          insertedStreamCard = true;
-          const streamCard: ExtendedChatMessage = {
-            id: streamingMsgId,
-            role: 'assistant',
-            content: accumulated,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          };
-          setMessages((prev) => [...prev, streamCard]);
-        } else {
-          setMessages((prev) =>
-            prev.map((m) => (m.id === streamingMsgId ? { ...m, content: accumulated } : m))
-          );
-        }
-      });
-    } catch {
-      if (!insertedStreamCard) {
-        setErrorMsg(
-          'Live AI connection was temporarily busy — showing our verified offline scholarly reference below. You can retry the live query anytime.'
+      const finalText = await streamSunnahAiResponse(apiMessages, 'stage1', (accumulated) => {
+        receivedAnyChunk = true;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === streamingMsgId
+              ? { ...m, content: accumulated, isStreaming: true }
+              : m
+          )
         );
-        const fallbackContent = findSunnahAiFallback(trimmed, settings.translationDisplay);
-        const fallbackMsg: ExtendedChatMessage = {
-          id: `a-fb-${Date.now() + 1}`,
-          role: 'assistant',
-          content: fallbackContent,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          isOfflineVerified: true,
-          canRetryLive: true,
-          sourceQuestion: trimmed,
-        };
-        setMessages((prev) => [...prev, fallbackMsg]);
+      });
+
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === streamingMsgId
+            ? { ...m, content: finalText, isStreaming: false }
+            : m
+        )
+      );
+    } catch {
+      if (!receivedAnyChunk) {
+        setErrorMsg(
+          'Live Sunnah AI connection was busy — displaying a verified offline scholarly reference below. Tap Retry Live Answer anytime.'
+        );
+        const rawFallback = findSunnahAiFallback(trimmed, settings.translationDisplay);
+        const { stage1, stage2Imams } = splitLegacyAnswerIntoTwoStages(rawFallback);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === streamingMsgId
+              ? {
+                  ...m,
+                  content: stage1,
+                  imamsContent: stage2Imams,
+                  isStreaming: false,
+                  isOfflineVerified: true,
+                  canRetryLive: true,
+                  sourceQuestion: trimmed,
+                }
+              : m
+          )
+        );
+      } else {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === streamingMsgId ? { ...m, isStreaming: false } : m
+          )
+        );
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await sendPrompt(input);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void sendPrompt(input);
+    }
+  };
+
+  /**
+   * Tap-to-Reveal 4 Imams Stage 2 Expansion:
+   * Completely hidden & unrendered until tapped. Streams legal methodologies & consensus points
+   * across Hanafi, Maliki, Shafi'i, and Hanbali right inside the glassmorphism panel.
+   */
+  const handleToggleFourImams = async (msgId: string) => {
+    const targetMsg = messages.find((m) => m.id === msgId);
+    if (!targetMsg || targetMsg.isStreaming) return;
+
+    // Collapse if already expanded
+    if (targetMsg.imamsExpanded) {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msgId ? { ...m, imamsExpanded: false } : m))
+      );
+      return;
+    }
+
+    // If Stage 2 content is already loaded (or pre-parsed from starter), reveal immediately
+    if (targetMsg.imamsContent && targetMsg.imamsContent.trim().length > 0) {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msgId ? { ...m, imamsExpanded: true } : m))
+      );
+      return;
+    }
+
+    // Expand glassmorphism panel and stream Stage 2 live from Gemini
+    const questionText =
+      targetMsg.sourceQuestion ||
+      'Explain the positions and consensus of the Four Imams on the previous question.';
+
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId
+          ? { ...m, imamsExpanded: true, imamsLoading: true, imamsContent: '' }
+          : m
+      )
+    );
+
+    try {
+      const apiMessages: { role: 'user' | 'model'; text: string }[] = [
+        { role: 'user', text: questionText },
+        { role: 'model', text: targetMsg.content },
+        {
+          role: 'user',
+          text: `Now provide Stage 2 for this exact question ("${questionText}"): summarize consensus (Ijma') and the concise legal methodologies & positions of the 4 Imams (Hanafi, Maliki, Shafi'i, Hanbali).`,
+        },
+      ];
+
+      const finalImams = await streamSunnahAiResponse(
+        apiMessages,
+        'stage2_imams',
+        (accumulated) => {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === msgId
+                ? { ...m, imamsExpanded: true, imamsLoading: true, imamsContent: accumulated }
+                : m
+            )
+          );
+        }
+      );
+
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? { ...m, imamsExpanded: true, imamsLoading: false, imamsContent: finalImams }
+            : m
+        )
+      );
+    } catch {
+      const fallbackRaw = findSunnahAiFallback(questionText, settings.translationDisplay);
+      const { stage2Imams } = splitLegacyAnswerIntoTwoStages(fallbackRaw);
+      const safeStage2 =
+        stage2Imams ||
+        `### Consensus (Ijma') Across the Four Schools\nAll Four Great Imams—Abu Hanifah, Malik, ash-Shafi'i, and Ahmad ibn Hanbal—stood firmly united upon the Quran, authentic Sahih Sunnah, and the consensus of the Companions.\n\n### Methodologies & Positions of the 4 Imams\n- **Hanafi (Imam Abu Hanifah):** Anchors legal rulings in Quran, Sunnah, Companion verdicts, and rigorous *Qiyas* / *Istihsan*.\n- **Maliki (Imam Malik):** Grounds rulings in revealed texts alongside the unbroken practice of Madinah (*'Amal Ahl al-Madinah*) and *Maslahah*.\n- **Shafi'i (Imam ash-Shafi'i):** Prioritizes explicit Quran and authentic Hadith text systematically through *Usul al-Fiqh*.\n- **Hanbali (Imam Ahmad ibn Hanbal):** Gives utmost precedence to explicit Hadith texts and *Athar* of the Companions.\n\n**Wallahu A'lam (And Allah knows best).**`;
+
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? { ...m, imamsExpanded: true, imamsLoading: false, imamsContent: safeStage2 }
+            : m
+        )
+      );
     }
   };
 
@@ -296,26 +485,61 @@ export const SunnahAIHub: React.FC<SunnahAIHubProps> = ({ settings }) => {
     if (loading) return;
     setErrorMsg(null);
     setLoading(true);
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId
+          ? {
+              ...m,
+              isStreaming: true,
+              imamsExpanded: false,
+              imamsContent: undefined,
+            }
+          : m
+      )
+    );
+
     try {
-      await streamSunnahAiResponse([{ role: 'user', text: question }], (accumulated) => {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === msgId
-              ? {
-                  ...m,
-                  content: accumulated,
-                  isOfflineVerified: false,
-                  canRetryLive: false,
-                  timestamp: new Date().toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  }),
-                }
-              : m
-          )
-        );
-      });
+      const finalText = await streamSunnahAiResponse(
+        [{ role: 'user', text: question }],
+        'stage1',
+        (accumulated) => {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === msgId
+                ? {
+                    ...m,
+                    content: accumulated,
+                    isOfflineVerified: false,
+                    canRetryLive: false,
+                    isStreaming: true,
+                  }
+                : m
+            )
+          );
+        }
+      );
+
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                content: finalText,
+                isOfflineVerified: false,
+                canRetryLive: false,
+                isStreaming: false,
+                timestamp: new Date().toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }),
+              }
+            : m
+        )
+      );
     } catch {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msgId ? { ...m, isStreaming: false } : m))
+      );
       setErrorMsg(
         'Live AI service is still experiencing temporary high demand. Please retry again in a moment.'
       );
@@ -325,8 +549,12 @@ export const SunnahAIHub: React.FC<SunnahAIHubProps> = ({ settings }) => {
   };
 
   const handleCopy = async (msg: SunnahAIChatMessage) => {
+    const textToCopy =
+      msg.imamsExpanded && msg.imamsContent
+        ? `${msg.content}\n\n${msg.imamsContent}`
+        : msg.content;
     try {
-      await navigator.clipboard.writeText(msg.content);
+      await navigator.clipboard.writeText(textToCopy);
       setCopiedId(msg.id);
       setTimeout(() => setCopiedId(null), 1800);
     } catch {
@@ -335,152 +563,212 @@ export const SunnahAIHub: React.FC<SunnahAIHubProps> = ({ settings }) => {
   };
 
   return (
-    <div className="space-y-5 pb-10">
-      {/* Sunnah AI Branded Banner */}
-      <section className="theme-hero rounded-3xl border border-[#D4AF37]/40 p-5 sm:p-6 space-y-4 shadow-sm">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#F3E5AB] flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Sunnah AI · Authentic Scholarly Assistant</span>
-            </p>
-            <h1 className="font-display text-xl sm:text-2xl font-bold text-[#FAF6EB]">
-              Ask About Quran, Sunnah, Salaf &amp; the Four Imams
+    <div className="min-h-[calc(100dvh-140px)] flex flex-col max-w-4xl mx-auto">
+      {/* Minimal ChatGPT/Claude-Style Obsidian & Gold Top Bar */}
+      <header className="flex items-center justify-between gap-3 pb-4 mb-4 border-b border-[#D4AF37]/20">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#F3E5AB] via-[#D4AF37] to-[#B0891E] text-[#09090B] flex items-center justify-center shadow-[0_0_20px_rgba(212,175,55,0.28)] shrink-0">
+            <Sparkles className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="font-display text-lg sm:text-xl font-bold text-[#092A1B] dark:text-[#FAF6EB] truncate">
+              Sunnah AI
             </h1>
-            <p className="text-xs sm:text-sm text-[#CEC5AD] max-w-2xl leading-relaxed">
-              Structured four-part guidance rooted strictly in verified Quranic verses, authentic
-              Hadith collections, the understanding of the Salaf as-Salih, and the consensus and
-              positions of the Four Great Imams.
+            <p className="text-[11px] font-medium text-[#365645] dark:text-[#CEC5AD] flex items-center gap-1.5 truncate">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+              <span>Quran &amp; Sahih Sunnah · Salaf Consensus · On-Demand 4 Imams</span>
             </p>
           </div>
-
-          {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setMessages([]);
-                setErrorMsg(null);
-              }}
-              className="min-h-[44px] px-4 py-2 rounded-xl border border-[#D4AF37]/45 bg-[#D4AF37]/15 hover:bg-[#D4AF37]/25 text-[#F3E5AB] text-xs font-semibold inline-flex items-center gap-1.5 self-start sm:self-center shrink-0 cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>New Session</span>
-            </button>
-          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#CEC5AD] pt-2 border-t border-[#D4AF37]/20">
-          <span className="inline-flex items-center gap-1.5 text-[#F3E5AB]">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Verified Citations · Zero Fabricated Hadith</span>
-          </span>
-          <span>·</span>
-          <span>4-Stage Scholarly Method</span>
-          <span>·</span>
-          <span>Follows Global Settings Language</span>
-        </div>
-      </section>
+        {messages.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setMessages([]);
+              setErrorMsg(null);
+            }}
+            className="min-h-[38px] px-3.5 rounded-xl border border-[#D4AF37]/40 bg-[#09090B] text-[#F3E5AB] hover:bg-[#141418] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>New Chat</span>
+          </button>
+        )}
+      </header>
 
-      {/* Pre-Verified Quick-Tap Starter Questions */}
-      <section className="space-y-2.5">
-        <div className="flex items-center justify-between px-1">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#B0891E] dark:text-[#D4AF37]">
-            Verified Scholarly Starter Guides (Instant Offline Access)
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {SUNNAH_AI_STARTER_TOPICS.map((starter) => (
-            <button
-              key={starter.id}
-              type="button"
-              onClick={() => handleStarterSelect(starter)}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#B0891E]/30 dark:border-[#D4AF37]/30 bg-white dark:bg-[#141417] hover:border-[#D4AF37] hover:bg-[#D4AF37]/10 text-xs sm:text-sm font-medium text-[#092A1B] dark:text-[#FAF6EB] transition-colors text-left cursor-pointer"
-            >
-              {starter.label}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* Conversation Thread */}
-      <section className="space-y-4">
+      {/* Main Open Conversational Canvas */}
+      <div className="flex-1 space-y-6 pb-8">
         {messages.length === 0 ? (
-          <div className="rounded-3xl border border-[#B0891E]/25 dark:border-[#D4AF37]/25 bg-white dark:bg-[#141417] p-6 sm:p-8 text-center space-y-3">
-            <div className="w-12 h-12 rounded-2xl mx-auto bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#B0891E] dark:text-[#F3E5AB]">
-              <Sparkles className="w-6 h-6" />
+          <div className="py-6 sm:py-10 space-y-8">
+            {/* Hero Greeting */}
+            <div className="text-center space-y-3 max-w-2xl mx-auto">
+              <div className="w-14 h-14 rounded-2xl mx-auto bg-[#09090B] border border-[#D4AF37]/50 flex items-center justify-center text-[#D4AF37] shadow-[0_0_32px_rgba(212,175,55,0.2)]">
+                <Sparkles className="w-7 h-7" />
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#092A1B] dark:text-[#FAF6EB]">
+                Ask With Authenticity &amp; Clarity
+              </h2>
+              <p className="text-xs sm:text-sm text-[#43574C] dark:text-[#CEC5AD] leading-relaxed">
+                Every reply streams immediately with direct Quran &amp; Sahih Sunnah evidence and the
+                consensus of the Salaf as-Salih—with an interactive toggle to expand the views of the 4 Imams.
+              </p>
             </div>
-            <h2 className="font-display text-lg font-bold text-[#092A1B] dark:text-[#FAF6EB]">
-              Begin Your Question in Peace &amp; Sincerity
-            </h2>
-            <p className="text-xs sm:text-sm text-[#43574C] dark:text-[#CEC5AD] max-w-xl mx-auto leading-relaxed">
-              Tap any verified starter question above or ask your own question below. Every answer
-              presents Quran &amp; Sunnah evidence, Salaf understanding, views of the Four Imams,
-              and respectful scholarly Adab.
-            </p>
+
+            {/* Clean Starter Prompt Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-3xl mx-auto">
+              {SUNNAH_AI_STARTER_TOPICS.map((starter) => (
+                <button
+                  key={starter.id}
+                  type="button"
+                  onClick={() => handleStarterSelect(starter)}
+                  className="group rounded-2xl border border-[#D4AF37]/25 bg-[#09090B] hover:border-[#D4AF37]/70 p-4 text-left transition-all cursor-pointer shadow-sm hover:shadow-[0_6px_24px_rgba(212,175,55,0.12)]"
+                >
+                  <p className="text-xs font-bold text-[#F3E5AB] group-hover:text-[#D4AF37] transition-colors">
+                    {starter.label}
+                  </p>
+                  <p className="text-xs text-[#CEC5AD]/85 mt-1 line-clamp-2">
+                    {starter.question}
+                  </p>
+                </button>
+              ))}
+            </div>
           </div>
         ) : (
-          <div className="space-y-4">
-            {messages.map((msg) => (
-              <article
-                key={msg.id}
-                className={`rounded-2xl border p-4 sm:p-5 space-y-2.5 ${
-                  msg.role === 'user'
-                    ? 'ml-auto max-w-2xl border-[#D4AF37]/50 bg-[#D4AF37]/12 dark:bg-[#1D1D22]'
-                    : 'border-[#B0891E]/25 dark:border-[#D4AF37]/25 bg-white dark:bg-[#141417]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#B0891E] dark:text-[#F3E5AB] flex items-center gap-1.5">
-                    {msg.role === 'assistant' && <Sparkles className="w-3.5 h-3.5" />}
-                    <span>{msg.role === 'user' ? 'Your Question' : 'Sunnah AI'}</span>
-                    {msg.isOfflineVerified && (
-                      <span className="text-[11px] font-medium text-[#43574C] dark:text-[#CEC5AD]">
-                        · Pre-Verified Reference Guide
-                      </span>
-                    )}
-                  </span>
-
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-[#43574C] dark:text-[#CEC5AD] tabular-nums">
-                      {msg.timestamp}
-                    </span>
-                    {msg.role === 'assistant' && (
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(msg)}
-                        aria-label="Copy answer"
-                        className="min-h-[34px] px-2.5 py-1 rounded-lg border border-[#B0891E]/25 dark:border-[#D4AF37]/25 hover:border-[#D4AF37] text-[11px] font-medium text-[#365645] dark:text-[#CEC5AD] inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        {copiedId === msg.id ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-[#D4AF37]" />
-                            <span>Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copy</span>
-                          </>
-                        )}
-                      </button>
-                    )}
+          <div className="space-y-6 max-w-3xl mx-auto">
+            {messages.map((msg) => {
+              if (msg.role === 'user') {
+                return (
+                  <div key={msg.id} className="flex justify-end">
+                    <div className="max-w-[85%] sm:max-w-xl rounded-2xl rounded-br-sm border border-[#D4AF37]/45 bg-[#121216] text-[#FAF6EB] px-4 py-3 shadow-md">
+                      <p className="text-sm sm:text-[15px] leading-relaxed font-medium">
+                        {msg.content}
+                      </p>
+                    </div>
                   </div>
-                </div>
+                );
+              }
 
-                    {msg.role === 'user' ? (
-                  <p className="text-sm sm:text-base font-medium text-[#092A1B] dark:text-[#FAF6EB] leading-relaxed">
-                    {msg.content}
-                  </p>
-                ) : (
-                  <div className="space-y-3">
-                    <FormattedScholarlyResponse content={msg.content} />
+              const showImamsButton = !msg.isStreaming && msg.content.trim().length > 0;
+
+              return (
+                <article key={msg.id} className="flex items-start gap-3 sm:gap-4">
+                  {/* Obsidian & Gold AI Avatar */}
+                  <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#09090B] border border-[#D4AF37]/50 text-[#D4AF37] flex items-center justify-center shrink-0 mt-0.5 shadow-sm">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+
+                  {/* Editorial Streaming Response Column */}
+                  <div className="flex-1 min-w-0 rounded-2xl border border-[#D4AF37]/25 bg-[#09090B] text-[#FAF6EB] p-4 sm:p-6 shadow-xl space-y-4">
+                    {/* Header Metadata */}
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#D4AF37]/15">
+                      <span className="text-xs font-bold text-[#F3E5AB] flex items-center gap-1.5">
+                        <span>Sunnah AI</span>
+                        {msg.isOfflineVerified && (
+                          <span className="text-[11px] font-medium text-[#CEC5AD]/80">
+                            · Verified Reference
+                          </span>
+                        )}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-[#CEC5AD]/70 tabular-nums">
+                          {msg.timestamp}
+                        </span>
+                        {!msg.isStreaming && msg.content && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(msg)}
+                            aria-label="Copy answer"
+                            className="min-h-[30px] px-2.5 rounded-lg border border-[#D4AF37]/25 hover:border-[#D4AF37] text-[11px] font-medium text-[#CEC5AD] hover:text-[#F3E5AB] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            {copiedId === msg.id ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-[#D4AF37]" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Stage 1 Content: Immediate Stream of Quran, Sahih Sunnah & Salaf */}
+                    {msg.content ? (
+                      <FormattedScholarlyResponse
+                        content={msg.content}
+                        isStreaming={msg.isStreaming}
+                      />
+                    ) : (
+                      <div className="flex items-center gap-2.5 py-2 text-xs text-[#CEC5AD]">
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce [animation-delay:150ms]" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce [animation-delay:300ms]" />
+                        </span>
+                        <span>Streaming Quran, Sahih Sunnah &amp; Salaf evidence...</span>
+                      </div>
+                    )}
+
+                    {/* Stage 2 Interactive Gold-Rimmed 4 Imams Button Toggle */}
+                    {showImamsButton && (
+                      <div className="pt-2 space-y-3">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleFourImams(msg.id)}
+                          aria-expanded={Boolean(msg.imamsExpanded)}
+                          className={`min-h-[40px] px-4 py-2 rounded-full border text-xs sm:text-[13px] font-semibold inline-flex items-center gap-2 transition-all cursor-pointer ${
+                            msg.imamsExpanded
+                              ? 'border-[#D4AF37] bg-[#D4AF37]/20 text-[#F3E5AB] shadow-[0_0_20px_rgba(212,175,55,0.2)]'
+                              : 'border-[#D4AF37]/60 bg-[#D4AF37]/10 hover:bg-[#D4AF37]/20 text-[#F3E5AB]'
+                          }`}
+                        >
+                          <Scale className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                          <span>
+                            Explore Views of the 4 Imams (Hanafi, Maliki, Shafi&apos;i, Hanbali)
+                          </span>
+                          {msg.imamsExpanded ? (
+                            <ChevronUp className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                          )}
+                        </button>
+
+                        {/* Tap-to-Reveal Glassmorphism Panel (Completely Unrendered Until Tapped) */}
+                        {msg.imamsExpanded && (
+                          <div className="rounded-2xl border border-[#D4AF37]/45 bg-[#121218]/85 backdrop-blur-xl p-4 sm:p-5 shadow-[0_12px_36px_rgba(0,0,0,0.45)] animate-fade-in">
+                            {msg.imamsContent ? (
+                              <FormattedScholarlyResponse
+                                content={msg.imamsContent}
+                                isStreaming={msg.imamsLoading}
+                              />
+                            ) : (
+                              <div className="flex items-center gap-2.5 text-xs text-[#F3E5AB]">
+                                <span className="inline-flex items-center gap-1">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce" />
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce [animation-delay:150ms]" />
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce [animation-delay:300ms]" />
+                                </span>
+                                <span>
+                                  Loading consensus &amp; methodologies of the Four Great Imams...
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {msg.canRetryLive && msg.sourceQuestion && (
-                      <div className="pt-2 border-t border-[#B0891E]/15 dark:border-[#D4AF37]/15 flex justify-end">
+                      <div className="pt-2 border-t border-[#D4AF37]/15 flex justify-end">
                         <button
                           type="button"
                           onClick={() => handleRetryLiveMessage(msg.id, msg.sourceQuestion!)}
                           disabled={loading}
-                          className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-[#D4AF37]/45 bg-[#D4AF37]/12 hover:bg-[#D4AF37]/25 text-xs font-semibold text-[#B0891E] dark:text-[#F3E5AB] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          className="min-h-[36px] px-3.5 rounded-xl border border-[#D4AF37]/45 bg-[#D4AF37]/12 hover:bg-[#D4AF37]/25 text-xs font-semibold text-[#F3E5AB] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                           <span>Retry Live Answer</span>
@@ -488,71 +776,54 @@ export const SunnahAIHub: React.FC<SunnahAIHubProps> = ({ settings }) => {
                       </div>
                     )}
                   </div>
-                )}
-              </article>
-            ))}
-
-            {loading && (
-              <div className="rounded-2xl border border-[#D4AF37]/35 bg-white dark:bg-[#141417] p-5 flex items-center gap-3.5 shadow-sm">
-                <span className="w-10 h-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center shrink-0">
-                  <Sparkles className="w-5 h-5 text-[#D4AF37] animate-spin" />
-                </span>
-                <div className="space-y-1 flex-1">
-                  <div className="flex items-center gap-2">
-                    <p className="text-sm font-semibold text-[#092A1B] dark:text-[#FAF6EB]">
-                      Sunnah AI is researching Quran &amp; Sunnah...
-                    </p>
-                    <span className="inline-flex items-center gap-1" aria-hidden="true">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce [animation-delay:150ms]" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#D4AF37] animate-bounce [animation-delay:300ms]" />
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#43574C] dark:text-[#CEC5AD]">
-                    Synthesizing Quranic references, Sahih Hadith, Salaf &amp; Four Imams
-                  </p>
-                </div>
-              </div>
-            )}
+                </article>
+              );
+            })}
           </div>
         )}
 
         {errorMsg && (
-          <div className="rounded-2xl border border-amber-500/45 bg-amber-500/10 p-4 flex items-start gap-3">
+          <div className="max-w-3xl mx-auto rounded-2xl border border-amber-500/45 bg-amber-500/10 p-4 flex items-start gap-3">
             <AlertCircle className="w-5 h-5 text-[#D4AF37] shrink-0 mt-0.5" />
             <div className="space-y-1 text-xs sm:text-sm">
-              <p className="font-semibold text-[#092A1B] dark:text-[#F3E5AB]">
-                Sunnah AI Notice
-              </p>
+              <p className="font-semibold text-[#092A1B] dark:text-[#F3E5AB]">Sunnah AI Notice</p>
               <p className="text-[#365645] dark:text-[#CEC5AD] leading-relaxed">{errorMsg}</p>
             </div>
           </div>
         )}
 
         <div ref={scrollAnchorRef} />
-      </section>
+      </div>
 
-      {/* Ask Input Form */}
-      <form
-        onSubmit={handleSubmit}
-        className="rounded-2xl border border-[#B0891E]/35 dark:border-[#D4AF37]/35 bg-white dark:bg-[#141417] p-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shadow-sm"
-      >
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask Sunnah AI about Quran, Hadith, Aqeedah, Worship, Salaf or 4 Imams..."
-          className="flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#FBF9F5] dark:bg-[#09090B] border border-[#B0891E]/20 dark:border-[#D4AF37]/20 text-sm text-[#092A1B] dark:text-[#FAF6EB] placeholder:text-[#6B7F73] dark:placeholder:text-[#8E9B93] focus:outline-none focus:border-[#D4AF37]"
-        />
-        <button
-          type="submit"
-          disabled={loading || !input.trim()}
-          className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#C59B27] disabled:opacity-50 text-[#09090B] text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
+      {/* ChatGPT / Claude-Grade Floating Bottom Composer */}
+      <div className="sticky bottom-16 lg:bottom-4 z-20 pt-2">
+        <form
+          onSubmit={handleSubmit}
+          className="max-w-3xl mx-auto rounded-2xl border border-[#D4AF37]/40 bg-[#09090B]/95 backdrop-blur-xl p-2.5 sm:p-3 flex items-end gap-2.5 shadow-[0_12px_40px_rgba(0,0,0,0.45)]"
         >
-          <Send className="w-4 h-4" />
-          <span>Ask Sunnah AI</span>
-        </button>
-      </form>
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={input}
+            onChange={(e) => {
+              setInput(e.target.value);
+              e.target.style.height = 'auto';
+              e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
+            }}
+            onKeyDown={handleKeyDown}
+            placeholder="Message Sunnah AI..."
+            className="flex-1 min-h-[42px] max-h-[140px] resize-none px-3 py-2.5 rounded-xl bg-transparent text-sm text-[#FAF6EB] placeholder:text-[#9E9785] focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={loading || !input.trim()}
+            aria-label="Send message to Sunnah AI"
+            className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#F3E5AB] via-[#D4AF37] to-[#B0891E] hover:brightness-105 disabled:opacity-40 text-[#09090B] flex items-center justify-center transition-all cursor-pointer shrink-0 shadow-md"
+          >
+            <Send className="w-4 h-4" />
+          </button>
+        </form>
+      </div>
     </div>
   );
 };

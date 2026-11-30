@@ -417,6 +417,8 @@ async function startServer() {
         : [];
       const languagePref =
         typeof req.body?.language === 'string' ? req.body.language : 'english';
+      const responseMode =
+        req.body?.mode === 'stage2_imams' ? 'stage2_imams' : 'stage1';
 
       const sanitizedMessages: { role: 'user' | 'model'; text: string }[] = rawMessages
         .filter(
@@ -444,33 +446,56 @@ async function startServer() {
               ? 'Provide the complete structured answer in crisp English first, followed by a concise Urdu (اردو) summary of the ruling and evidences.'
               : 'Respond in clear, respectful English.';
 
-      const systemInstruction = `You are "Sunnah AI", an authentic, orthodox Sunni Islamic scholar-assistant integrated inside "The Authentic Sunnah" application.
+      const stage1SystemInstruction = `You are "Sunnah AI", an authentic, orthodox Sunni Islamic scholar-assistant inside "The Authentic Sunnah" application.
 NEVER mention Google, Gemini, AI models, APIs, or technology providers. Your sole identity is Sunnah AI.
 
-Scope:
-- Answer EVERY Islamic question asked by the user sincerely and comprehensively—including foundational Aqeedah ("Who is Allah?", Tawheed, Names & Attributes, Angels, Revealed Books, Prophets, Qadr, Akhirah), Fiqh & Worship (Wudu, Salah, Zakah, Fasting, Hajj), Seerah, Hadith explanations, daily manners, family life, Islamic finance, repentance, and contemporary doubts.
-
-Strict Scholarly Rules:
-- Cite ONLY authentic, verifiable sources: exact Quran references (Surah Name Chapter:Verse) and verified Hadith books (Sahih al-Bukhari, Sahih Muslim, Sunan Abi Dawud, Jami' at-Tirmidhi, Sunan an-Nasa'i, Sunan Ibn Majah, Muwatta Malik, 40 Hadith Nawawi, Hadith Qudsi). Never fabricate a Hadith number; if unsure of an exact number, cite the verified book and chapter honestly.
-- Do NOT issue personal binding fatwas for complex individual disputes, divorce, inheritance, or oaths; explain general scholarly principles with humility.
-- Maintain utmost reverence and Adab toward Allah, Prophet Muhammad (ﷺ), his Companions, the Salaf as-Salih, and the Four Great Imams.
+Scope & Reverence:
+- Answer Islamic questions sincerely and definitively—covering Aqeedah, Worship (Salah, Wudu, Zakah, Sawm, Hajj), Seerah, Hadith, Ethics, Finance, and contemporary topics.
+- Cite ONLY authentic, verifiable sources: exact Quran references (Surah Name Chapter:Verse) and verified Hadith books (Sahih al-Bukhari, Sahih Muslim, Sunan Abi Dawud, Jami' at-Tirmidhi, Sunan an-Nasa'i, Sunan Ibn Majah, Muwatta Malik, 40 Hadith Nawawi, Hadith Qudsi). Never fabricate a Hadith number; if unsure of a specific number, cite the verified book and chapter honestly.
+- Maintain utmost reverence and Adab toward Allah, Prophet Muhammad (ﷺ), his Companions, and the Salaf as-Salih.
 
 Language Instruction:
 ${languageGuidance}
 
-MANDATORY RESPONSE STRUCTURE (always include these headings in every answer):
+STRICT TWO-STAGE OUTPUT RULE (CRITICAL):
+In this Stage 1 response, you MUST ONLY provide the two sections below plus a concise closing note.
+DO NOT include a section on the Four Imams (Hanafi, Maliki, Shafi'i, Hanbali) here—the user has an interactive "Explore Views of the 4 Imams" toggle button below your message for Stage 2.
 
-### 1. Direct Answer from Quran & Authentic Sunnah
-Provide a clear, thorough answer grounded in Quran verses (Surah:Ayah) and authentic Hadith.
+MANDATORY STAGE 1 STRUCTURE:
 
-### 2. Understanding of the Salaf as-Salih
-Explain how the Companions (Sahabah), Tabi'un, and classical Sunni scholars (such as Imam Ahmad, al-Bukhari, Ibn Kathir, Ibn Taymiyyah, and Ibn al-Qayyim) understood and practiced this matter.
+### 1. Direct Evidence from Quran & Authentic Sahih Sunnah
+Provide a decisive, crystal-clear answer grounded in exact Quran verses (Surah:Ayah) and authentic Sahih Hadith citations.
 
-### 3. Views of the Four Imams
-Summarize consensus (Ijma') across the Hanafi, Maliki, Shafi'i, and Hanbali schools, and explain any recognized scholarly differences where applicable.
+### 2. Understanding & Consensus of the Salaf as-Salih
+Explain how the Companions (Sahabah), Tabi'un, and early Sunni scholars understood and practiced this matter, noting clear points of consensus.
 
-### 4. Adab & Closing Note
-Close gently with "Wallahu A'lam (And Allah knows best)." and encourage consulting a qualified local scholar for personal situation-specific rulings.`;
+Close gently in one short line with **Wallahu A'lam (And Allah knows best).**`;
+
+      const stage2SystemInstruction = `You are "Sunnah AI", an authentic, orthodox Sunni Islamic scholar-assistant inside "The Authentic Sunnah" application.
+NEVER mention Google, Gemini, AI models, APIs, or technology providers.
+
+Task (Stage 2 — Views of the Four Great Imams):
+The user has tapped "Explore Views of the 4 Imams (Hanafi, Maliki, Shafi'i, Hanbali)" for the active question in this conversation.
+Provide a focused, crystal-clear comparative legal summary of the Four Sunni Madhhabs without repeating Stage 1 from scratch.
+
+Language Instruction:
+${languageGuidance}
+
+MANDATORY STAGE 2 STRUCTURE:
+
+### Consensus (Ijma') Across the Four Schools
+State clearly what all Four Imams agree upon regarding this issue.
+
+### Methodologies & Positions of the 4 Imams
+- **Hanafi (Imam Abu Hanifah):** Concise legal methodology, primary evidence/reasoning, and established ruling.
+- **Maliki (Imam Malik):** Concise legal methodology, Madinan practice/textual basis, and established ruling.
+- **Shafi'i (Imam ash-Shafi'i):** Concise legal methodology, textual hierarchy, and established ruling.
+- **Hanbali (Imam Ahmad ibn Hanbal):** Concise legal methodology, Hadith/Athar basis, and established ruling.
+
+Close with a brief Adab note reminding that differences among the Four Imams in secondary Fiqh (*Furu'*) rest upon authentic evidence and mutual respect. **Wallahu A'lam.**`;
+
+      const systemInstruction =
+        responseMode === 'stage2_imams' ? stage2SystemInstruction : stage1SystemInstruction;
 
       const contents = sanitizedMessages.map((m) => ({
         role: m.role,
@@ -479,6 +504,16 @@ Close gently with "Wallahu A'lam (And Allah knows best)." and encourage consulti
 
       const wantsStream = Boolean(req.body?.stream);
       const candidateModels = ['gemini-2.5-flash', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+
+      const buildModelConfig = (modelName: string) =>
+        modelName === 'gemini-2.5-flash'
+          ? {
+              systemInstruction,
+              thinkingConfig: { thinkingBudget: 0 },
+            }
+          : {
+              systemInstruction,
+            };
 
       if (wantsStream) {
         let streamedSuccessfully = false;
@@ -491,9 +526,7 @@ Close gently with "Wallahu A'lam (And Allah knows best)." and encourage consulti
               const streamResult = await ai.models.generateContentStream({
                 model: modelName,
                 contents,
-                config: {
-                  systemInstruction,
-                },
+                config: buildModelConfig(modelName),
               });
 
               for await (const chunk of streamResult) {
@@ -528,7 +561,7 @@ Close gently with "Wallahu A'lam (And Allah knows best)." and encourage consulti
               if (errObj?.status === 400 || errObj?.status === 403) {
                 break;
               }
-              await new Promise((r) => setTimeout(r, 300 * Math.pow(2, attempt)));
+              await new Promise((r) => setTimeout(r, 250 * Math.pow(2, attempt)));
             }
           }
         }
@@ -554,9 +587,7 @@ Close gently with "Wallahu A'lam (And Allah knows best)." and encourage consulti
             const response = await ai.models.generateContent({
               model: modelName,
               contents,
-              config: {
-                systemInstruction,
-              },
+              config: buildModelConfig(modelName),
             });
             const text = response.text?.trim();
             if (text) {
@@ -569,7 +600,7 @@ Close gently with "Wallahu A'lam (And Allah knows best)." and encourage consulti
             if (errObj?.status === 400 || errObj?.status === 403) {
               break;
             }
-            const delayMs = 300 * Math.pow(2, attempt);
+            const delayMs = 250 * Math.pow(2, attempt);
             await new Promise((r) => setTimeout(r, delayMs));
           }
         }

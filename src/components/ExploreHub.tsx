@@ -87,6 +87,18 @@ interface ExploreHubProps {
     memorizedAyahs: number,
     markReviewed?: boolean
   ) => void;
+  onMarkVerseRead?: (
+    verseKey: string,
+    letterCount: number,
+    page?: number,
+    surahNumber?: number,
+    surahName?: string,
+    ayahNumber?: number,
+    totalAyahsInSurah?: number,
+    juz?: number,
+    forceIncrement?: boolean
+  ) => void;
+  onAddReadingSeconds?: (seconds: number) => void;
   fastingLog: FastingLogEntry[];
   onToggleFastingDate: (date: string, category: FastingCategory, hijriLabel?: string) => void;
 }
@@ -150,6 +162,8 @@ export const ExploreHub: React.FC<ExploreHubProps> = ({
   onUpdateSettings,
   hifzProgress,
   onUpdateSurahHifz,
+  onMarkVerseRead,
+  onAddReadingSeconds,
   fastingLog,
   onToggleFastingDate,
 }) => {
@@ -678,6 +692,8 @@ export const ExploreHub: React.FC<ExploreHubProps> = ({
             onUpdateSettings={onUpdateSettings}
             hifzProgress={hifzProgress}
             onUpdateSurahHifz={onUpdateSurahHifz}
+            onMarkVerseRead={onMarkVerseRead}
+            onAddReadingSeconds={onAddReadingSeconds}
           />
         )}
         {activeModule === 'fasting' && (

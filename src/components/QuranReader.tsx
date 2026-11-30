@@ -91,7 +91,8 @@ interface QuranReaderProps {
     surahName?: string,
     ayahNumber?: number,
     totalAyahsInSurah?: number,
-    juz?: number
+    juz?: number,
+    forceIncrement?: boolean
   ) => void;
   onToggleVerseRead: (
     verseKey: string,
@@ -971,6 +972,8 @@ export const QuranReader: React.FC<QuranReaderProps> = ({
           onUpdateSettings={onUpdateSettings}
           hifzProgress={hifzProgress}
           onUpdateSurahHifz={onUpdateSurahHifz}
+          onMarkVerseRead={onMarkVerseRead}
+          onAddReadingSeconds={onAddReadingSeconds}
           initialSurahNumber={selectedSurahNumber || lastRead.surahNumber}
           initialAyahNumber={selectedSurahNumber ? activeAyahIndex + 1 : lastRead.ayahNumber}
         />

@@ -463,6 +463,10 @@ export interface SunnahAIChatMessage {
   content: string;
   timestamp: string;
   isOfflineVerified?: boolean;
+  isStreaming?: boolean;
+  imamsContent?: string;
+  imamsExpanded?: boolean;
+  imamsLoading?: boolean;
 }
 
 export interface YouTubeVideo {

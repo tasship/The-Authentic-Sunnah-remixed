@@ -586,6 +586,8 @@ export default function App() {
                 onUpdateSettings={store.updateSettings}
                 hifzProgress={store.hifzProgress}
                 onUpdateSurahHifz={store.updateSurahHifz}
+                onMarkVerseRead={store.markVerseRead}
+                onAddReadingSeconds={store.addReadingSeconds}
                 fastingLog={store.fastingLog}
                 onToggleFastingDate={store.toggleFastingDate}
               />
