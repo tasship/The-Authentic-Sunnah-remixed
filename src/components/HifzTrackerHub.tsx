@@ -1129,148 +1129,168 @@ export const HifzTrackerHub: React.FC<HifzTrackerHubProps> = ({
               </div>
             )}
 
-            {/* Continuous Tarteel-Style Mushaf Canvas */}
+            {/* Continuous Vertical Mushaf Reading Canvas behind Frosted Glass */}
             {detailLoading ? (
               <div className="py-24 text-center space-y-3">
                 <RefreshCw className="w-7 h-7 text-[#D4AF37] animate-spin mx-auto" />
-                <p className="text-xs text-[#CEC5AD]">Preparing continuous frosted Mushaf page...</p>
+                <p className="text-xs text-[#CEC5AD]">Preparing continuous frosted reading canvas...</p>
               </div>
             ) : verseBlocks.length === 0 ? (
               <div className="py-24 text-center text-sm text-[#CEC5AD]">
                 Unable to load Surah verses right now.
               </div>
             ) : (
-              <div
-                className="relative rounded-2xl border border-[#D4AF37]/20 bg-[#0B0B10] p-5 sm:p-8 min-h-[340px] overflow-hidden"
-                style={{
-                  backgroundImage:
-                    'radial-gradient(circle at 50% 20%, rgba(212, 175, 55, 0.06) 0%, rgba(9, 9, 13, 0.98) 75%)',
-                }}
-              >
-                {/* Continuous RTL Mushaf Flow — ZERO unrevealed Arabic characters rendered in the DOM */}
+              <div className="relative rounded-2xl border border-[#D4AF37]/25 bg-[#0B0B10] overflow-hidden shadow-inner">
+                {/* Subtle Top Guidance Strip — keeps full vertical frosted page visible */}
+                {!hasAnyRevealedOrFlaggedWords && (
+                  <div className="px-4 py-2.5 bg-[#D4AF37]/10 border-b border-[#D4AF37]/20 flex items-center justify-center gap-2 text-center">
+                    <Lock className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                    <span className="text-[11px] sm:text-xs font-medium text-[#F3E5AB]">
+                      {isListening
+                        ? `Listening (ar-SA) — Recite ${surahDetail?.surah.englishName} to unblur verses word-by-word in gold`
+                        : 'Page veiled behind frosted glass — tap the golden mic below to begin reciting'}
+                    </span>
+                  </div>
+                )}
+
+                {/* Single Cohesive Vertical Page Block Flowing All Target Ayahs Downward */}
                 <div
-                  dir="rtl"
-                  className="font-arabic-quran text-right text-2xl sm:text-3xl md:text-[34px] leading-[2.5] tracking-wide flex flex-wrap items-center justify-start gap-x-2.5 gap-y-3"
+                  className="relative divide-y divide-[#D4AF37]/10"
+                  style={{
+                    backgroundImage:
+                      'radial-gradient(circle at 50% 15%, rgba(212, 175, 55, 0.06) 0%, rgba(9, 9, 13, 0.98) 78%)',
+                  }}
                 >
                   {verseBlocks.map((block) => {
                     const isBlockComplete = block.words.every(
                       (w) => activeStates[w.globalIndex] === 'correct'
                     );
+                    const isBlockActive =
+                      cursorIndex >= block.startGlobalIdx && cursorIndex <= block.endGlobalIdx;
+                    const isBlockUntouched = block.words.every(
+                      (w) => (activeStates[w.globalIndex] || 'pending') === 'pending'
+                    );
 
                     return (
-                      <React.Fragment key={block.ayahIndex}>
-                        {block.words.map((item) => {
-                          const idx = item.globalIndex;
-                          const st = activeStates[idx] || 'pending';
-                          const isFlagged =
-                            st === 'mistake' || activeCorrectionWordIdx === idx;
-                          const isCurrentCursor = idx === cursorIndex && isListening;
-
-                          // 1. Verified spoken word -> luminous metallic gold text in real time
-                          if (st === 'correct') {
-                            return (
-                              <span
-                                key={idx}
-                                ref={(node) => {
-                                  if (node) wordRefs.current.set(idx, node);
-                                  else wordRefs.current.delete(idx);
-                                }}
-                                className="inline-block px-1 py-0.5 text-[#F3E5AB] drop-shadow-[0_0_12px_rgba(212,175,55,0.55)] transition-all duration-300 animate-fade-in"
-                              >
-                                {item.rawWord}
-                              </span>
-                            );
-                          }
-
-                          // 2. Active 5s-hesitation word flagged in crisp red outline while Sheikh guides
-                          if (isFlagged) {
-                            return (
-                              <span
-                                key={idx}
-                                ref={(node) => {
-                                  if (node) wordRefs.current.set(idx, node);
-                                  else wordRefs.current.delete(idx);
-                                }}
-                                className="inline-block px-2.5 py-0.5 rounded-xl border-2 border-rose-500 ring-2 ring-rose-500/80 bg-rose-950/85 text-rose-100 shadow-[0_0_18px_rgba(244,63,94,0.55)]"
-                              >
-                                {item.rawWord}
-                              </span>
-                            );
-                          }
-
-                          // 3. Unrevealed word slot: ZERO Arabic text rendered in DOM; pure frosted-glass masking pill
-                          const maskWidthPx = Math.min(112, Math.max(44, item.rawWord.length * 9));
-                          return (
-                            <span
-                              key={idx}
-                              ref={(node) => {
-                                if (node) wordRefs.current.set(idx, node);
-                                else wordRefs.current.delete(idx);
-                              }}
-                              aria-hidden="true"
-                              style={{
-                                width: `${maskWidthPx}px`,
-                                backdropFilter: 'blur(25px)',
-                                WebkitBackdropFilter: 'blur(25px)',
-                                backgroundColor: 'rgba(18, 18, 25, 0.92)',
-                              }}
-                              className={`inline-block h-[1.15em] align-middle rounded-xl border select-none pointer-events-none transition-colors ${
-                                isCurrentCursor
-                                  ? 'border-[#D4AF37]/80 shadow-[0_0_14px_rgba(212,175,55,0.3)]'
-                                  : 'border-white/10'
-                              }`}
-                            />
-                          );
-                        })}
-
-                        {/* Ornate Ayah Marker inline on continuous Mushaf page */}
-                        <span
-                          className={`inline-flex items-center justify-center px-2 py-0.5 rounded-full border font-sans text-[11px] font-bold tabular-nums transition-all ${
-                            isBlockComplete
-                              ? 'border-[#D4AF37]/75 bg-[#D4AF37]/20 text-[#F3E5AB] shadow-[0_0_12px_rgba(212,175,55,0.35)]'
-                              : 'border-white/15 bg-white/5 text-[#CEC5AD]/50'
-                          }`}
+                      <div
+                        key={block.ayahIndex}
+                        className={`relative px-5 sm:px-8 py-5 sm:py-6 transition-colors ${
+                          isBlockComplete
+                            ? 'bg-[#D4AF37]/[0.04]'
+                            : isBlockActive && isListening
+                              ? 'bg-[#D4AF37]/[0.03]'
+                              : ''
+                        }`}
+                      >
+                        {/* Vertical Verse Line Row (RTL Continuous Page Flow) */}
+                        <div
+                          dir="rtl"
+                          className="relative font-arabic-quran text-right text-2xl sm:text-3xl md:text-[34px] leading-[2.4] tracking-wide flex flex-wrap items-center justify-start gap-x-2.5 gap-y-2.5"
                         >
-                          {isBlockComplete ? (
-                            <span className="inline-flex items-center gap-1">
-                              <CheckCircle2 className="w-3 h-3 text-[#D4AF37]" />
-                              <span>{toArabicIndic(block.ayahNumberInSurah)}</span>
-                            </span>
-                          ) : (
-                            toArabicIndic(block.ayahNumberInSurah)
-                          )}
-                        </span>
-                      </React.Fragment>
+                          {/* Ayah Line Index Marker */}
+                          <span
+                            className={`inline-flex items-center justify-center px-2 py-0.5 rounded-full border font-sans text-[11px] font-bold tabular-nums shrink-0 transition-all ${
+                              isBlockComplete
+                                ? 'border-[#D4AF37]/80 bg-[#D4AF37]/20 text-[#F3E5AB] shadow-[0_0_12px_rgba(212,175,55,0.4)]'
+                                : isBlockActive && isListening
+                                  ? 'border-[#D4AF37]/50 bg-[#D4AF37]/10 text-[#F3E5AB]'
+                                  : 'border-white/15 bg-white/[0.03] text-[#CEC5AD]/55'
+                            }`}
+                          >
+                            {isBlockComplete ? (
+                              <span className="inline-flex items-center gap-1">
+                                <CheckCircle2 className="w-3 h-3 text-[#D4AF37]" />
+                                <span>{toArabicIndic(block.ayahNumberInSurah)}</span>
+                              </span>
+                            ) : (
+                              toArabicIndic(block.ayahNumberInSurah)
+                            )}
+                          </span>
+
+                          {/* Dynamic Word-by-Word Unblurring Sequence (Zero Pre-Rendered Unspoken Characters) */}
+                          {block.words.map((item) => {
+                            const idx = item.globalIndex;
+                            const st = activeStates[idx] || 'pending';
+                            const isFlagged =
+                              st === 'mistake' || activeCorrectionWordIdx === idx;
+                            const isCurrentCursor = idx === cursorIndex && isListening;
+
+                            // 1. Spoken Word -> Smoothly unblurred into glowing metallic gold text
+                            if (st === 'correct') {
+                              return (
+                                <span
+                                  key={idx}
+                                  ref={(node) => {
+                                    if (node) wordRefs.current.set(idx, node);
+                                    else wordRefs.current.delete(idx);
+                                  }}
+                                  className="inline-block px-1 py-0.5 text-[#F3E5AB] drop-shadow-[0_0_14px_rgba(212,175,55,0.6)] transition-all duration-300 animate-fade-in"
+                                >
+                                  {item.rawWord}
+                                </span>
+                              );
+                            }
+
+                            // 2. Active 5s-hesitation word flagged in red outline during Sheikh playback
+                            if (isFlagged) {
+                              return (
+                                <span
+                                  key={idx}
+                                  ref={(node) => {
+                                    if (node) wordRefs.current.set(idx, node);
+                                    else wordRefs.current.delete(idx);
+                                  }}
+                                  className="inline-block px-2.5 py-0.5 rounded-xl border-2 border-rose-500 ring-2 ring-rose-500/80 bg-rose-950/85 text-rose-100 shadow-[0_0_18px_rgba(244,63,94,0.55)]"
+                                >
+                                  {item.rawWord}
+                                </span>
+                              );
+                            }
+
+                            // 3. Unrevealed word slot behind integrated frosted-glass blur (zero ghost glyphs)
+                            const maskWidthPx = Math.min(108, Math.max(42, item.rawWord.length * 9));
+                            return (
+                              <span
+                                key={idx}
+                                ref={(node) => {
+                                  if (node) wordRefs.current.set(idx, node);
+                                  else wordRefs.current.delete(idx);
+                                }}
+                                aria-hidden="true"
+                                style={{
+                                  width: `${maskWidthPx}px`,
+                                  backdropFilter: 'blur(25px)',
+                                  WebkitBackdropFilter: 'blur(25px)',
+                                }}
+                                className={`inline-block h-[1.05em] align-middle rounded-lg select-none pointer-events-none transition-all ${
+                                  isCurrentCursor
+                                    ? 'bg-[#D4AF37]/15 ring-1 ring-[#D4AF37]/60 shadow-[0_0_12px_rgba(212,175,55,0.22)]'
+                                    : 'bg-white/[0.045]'
+                                }`}
+                              />
+                            );
+                          })}
+                        </div>
+
+                        {/* Integrated Line-Level Frosted-Glass Blur Overlay for Unstarted Lines */}
+                        {isBlockUntouched && activeCorrectionWordIdx === null && (
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              backdropFilter: 'blur(25px)',
+                              WebkitBackdropFilter: 'blur(25px)',
+                              background:
+                                isBlockActive && isListening
+                                  ? 'linear-gradient(90deg, rgba(11,11,16,0.72) 0%, rgba(212,175,55,0.06) 50%, rgba(11,11,16,0.72) 100%)'
+                                  : 'rgba(10, 10, 14, 0.84)',
+                            }}
+                            className="absolute inset-0 pointer-events-none transition-opacity duration-300"
+                          />
+                        )}
+                      </div>
                     );
                   })}
                 </div>
-
-                {/* Opaque Full-Page Frosted-Glass Blur Layer before first voice token is matched */}
-                {!hasAnyRevealedOrFlaggedWords && (
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      backdropFilter: 'blur(25px)',
-                      WebkitBackdropFilter: 'blur(25px)',
-                      backgroundColor: 'rgba(9, 9, 13, 0.94)',
-                    }}
-                    className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 p-6 text-center select-none pointer-events-none"
-                  >
-                    <div className="w-14 h-14 rounded-full border border-[#D4AF37]/40 bg-[#D4AF37]/10 flex items-center justify-center text-[#D4AF37] shadow-[0_0_24px_rgba(212,175,55,0.2)]">
-                      <Lock className="w-6 h-6" />
-                    </div>
-                    <p className="font-display text-base sm:text-lg font-bold text-[#FAF6EB]">
-                      {isListening
-                        ? `Listening (ar-SA) — Begin Reciting ${surahDetail?.surah.englishName}`
-                        : `Surah ${surahDetail?.surah.englishName} Veiled Behind Frosted Glass`}
-                    </p>
-                    <p className="text-xs text-[#CEC5AD]/85 max-w-md leading-relaxed">
-                      {isListening
-                        ? 'Speak naturally in Arabic. Every matching word unblurs in metallic gold across the page in real time.'
-                        : 'Tap the golden microphone below and recite aloud. Zero words appear until spoken.'}
-                    </p>
-                  </div>
-                )}
               </div>
             )}
 
